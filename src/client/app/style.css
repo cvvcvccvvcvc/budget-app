@@ -180,6 +180,12 @@ input::placeholder {
     linear-gradient(currentColor, currentColor) 50% 90% / 2px 80% no-repeat,
     linear-gradient(currentColor, currentColor) 84% 90% / 2px 60% no-repeat;
 }
+.budget-icon,
+.large-icon {
+  font-size: 1.08rem;
+  font-weight: 720;
+  line-height: 1;
+}
 .utility {
   min-height: 4.65rem;
   padding: 0.9rem clamp(1.3rem, 4vw, 3rem);
@@ -587,6 +593,91 @@ progress::-moz-progress-bar {
   box-shadow: 0 3px 20px #23322718;
 }
 
+.budget-remaining {
+  padding: 0.6rem 0.8rem;
+  border-radius: 0.7rem;
+  background: var(--canvas);
+  font-size: 0.9rem;
+}
+.budget-remaining strong {
+  font-weight: 650;
+}
+.budget-remaining ul {
+  display: grid;
+  gap: 0.45rem;
+  padding: 0;
+  list-style: none;
+}
+.budget-remaining small,
+.budget-limit p {
+  margin-block-start: 0.2rem;
+}
+.budget-remaining li .line {
+  align-items: baseline;
+}
+.budget-remaining li .line > span:first-child {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.budget-remaining b {
+  white-space: nowrap;
+}
+.budget-exceeded {
+  color: var(--error);
+}
+.budget-link {
+  color: var(--accent-dark);
+  font-size: 0.84rem;
+  padding-inline: 0.4rem;
+}
+.budget-list {
+  display: grid;
+  gap: 0.85rem;
+  margin-block-start: 0.9rem;
+}
+.budget-list > button {
+  justify-self: start;
+}
+.budget-limit {
+  padding: 0.65rem 1rem 0.85rem;
+}
+.budget-limit-meta {
+  gap: 0.4rem;
+  flex-wrap: wrap;
+}
+.budget-limit p {
+  font-size: 0.94rem;
+}
+.budget-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  gap: 0.75rem;
+}
+.budget-fields select {
+  font: inherit;
+  color: inherit;
+  height: 3.2rem;
+  background: var(--paper);
+  border: 1px solid var(--border);
+  border-radius: 0.65rem;
+  padding: 0 0.75rem;
+}
+.budget-fields small {
+  font-weight: 450;
+}
+.purchase-kind {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+}
+.purchase-kind input {
+  width: 1.1rem;
+  height: 1.1rem;
+  accent-color: var(--accent);
+}
+.purchase-kind-note {
+  font-size: 0.86rem;
+}
 .login-page {
   max-width: 27rem;
   margin-inline: auto;
@@ -659,13 +750,19 @@ dialog > * + * {
     display: block;
   }
   .sidebar nav {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 0.2rem;
     max-width: 32rem;
     margin: 0.35rem auto;
   }
   .sidebar nav button {
+    flex-direction: column;
     justify-content: center;
-    gap: 0.5rem;
+    gap: 0.17rem;
+    padding: 0.28rem 0.05rem;
+    text-align: center;
+    font-size: 0.72rem;
+    white-space: nowrap;
   }
   .utility {
     justify-content: space-between;

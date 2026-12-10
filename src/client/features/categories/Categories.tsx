@@ -19,7 +19,15 @@ export function CategoryDot({ hue }: { hue: number }) {
   );
 }
 
-function Palette({ hue, onHue }: { hue: number; onHue: (hue: number) => void }) {
+export function Palette({
+  hue,
+  onHue,
+  label = "Оттенок категории",
+}: {
+  hue: number;
+  onHue: (hue: number) => void;
+  label?: string;
+}) {
   return (
     <label className="category-palette">
       <CategoryDot hue={hue} />
@@ -27,7 +35,7 @@ function Palette({ hue, onHue }: { hue: number; onHue: (hue: number) => void }) 
         type="range"
         min="0"
         max="359"
-        aria-label="Оттенок категории"
+        aria-label={label}
         value={hue}
         onChange={(event) => onHue(event.target.valueAsNumber)}
       />

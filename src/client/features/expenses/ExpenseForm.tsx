@@ -12,6 +12,7 @@ import type { Expense, Snapshot } from "../../../shared/model.ts";
 import { EditConflict, JournalError } from "../../data/journal.ts";
 import type { Draft } from "../../data/journal.ts";
 import { Categories } from "../categories/Categories.tsx";
+import { BudgetRemaining } from "../budgets/Budgets.tsx";
 import { Dialog } from "../../app/Dialog.tsx";
 
 export type EditIntent = { mode: "save" | "delete"; expense?: Expense };
@@ -20,6 +21,8 @@ export function ExpenseForm({
   draft,
   snapshot,
   original,
+  large,
+  onBudget,
   titleRef,
   onDraft,
   onSave,
@@ -30,6 +33,8 @@ export function ExpenseForm({
   draft: Draft;
   snapshot: Snapshot;
   original?: Expense;
+  large: boolean;
+  onBudget: (month: string) => void;
   titleRef: RefObject<HTMLInputElement | null>;
   onDraft: (draft: Draft) => void;
   onSave: (expense: Expense, original?: Expense) => Promise<void>;
@@ -37,6 +42,7 @@ export function ExpenseForm({
   onCancel: () => void;
   onCategory: Parameters<typeof Categories>[0]["onChange"];
 }) {
+  const [separate, setSeparate] = useState(large);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [conflict, setConflict] = useState<EditIntent>();
   const [errors, setErrors] = useState<{
@@ -51,6 +57,7 @@ export function ExpenseForm({
   const dateRef = useRef<HTMLInputElement>(null);
   const now = new Date();
   const today = journalDate(0, now);
+  const dateMonth = (dateSchema.safeParse(draft.date).success ? draft.date : today).slice(0, 7);
   const currentDraft = useRef(draft);
   useLayoutEffect(() => {
     currentDraft.current = draft;
@@ -94,6 +101,7 @@ export function ExpenseForm({
           amountKopecks: amount,
           spentOn: date.data,
           categoryId: draft.categoryId,
+          ...(separate ? { large: true as const } : {}),
           createdAt: original?.createdAt ?? new Date().toISOString(),
         },
         baseline,
@@ -137,8 +145,10 @@ export function ExpenseForm({
   return (
     <section aria-labelledby="entry-title">
       <div className="line section-title">
-        <h1 id="entry-title">{original ? "Изменить покупку" : "Записать трату"}</h1>
-        {original && (
+        <h1 id="entry-title">
+          {original ? "Изменить покупку" : large ? "Записать крупную трату" : "Записать трату"}
+        </h1>
+        {(original || large) && (
           <button type="button" className="secondary" onClick={onCancel}>
             Отмена
           </button>
@@ -237,6 +247,27 @@ export function ExpenseForm({
             </span>
           )}
         </fieldset>
+        {original && (
+          <label className="purchase-kind">
+            <input
+              type="checkbox"
+              checked={separate}
+              onChange={(event) => setSeparate(event.target.checked)}
+            />
+            Крупная трата
+          </label>
+        )}
+        {separate ? (
+          <p className="muted purchase-kind-note">Вне месячных лимитов</p>
+        ) : (
+          <BudgetRemaining
+            snapshot={snapshot}
+            month={dateMonth}
+            amount={parseMoney(draft.amount)}
+            original={original}
+            onBudget={() => onBudget(dateMonth)}
+          />
+        )}
         <button className="primary save" disabled={busy} type="submit">
           Сохранить
         </button>

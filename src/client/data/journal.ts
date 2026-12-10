@@ -259,11 +259,17 @@ function claimDraft(slot: string) {
   });
 }
 
-export async function openDraft() {
-  const preferred = sessionStorage.getItem("budget-draft-slot");
-  const items = new Map((await savedDrafts()).map((entry) => [entry.slot, entry]));
+async function openDraft(large = false) {
+  const storageKey = large ? "budget-draft-slot-large" : "budget-draft-slot";
+  const preferred = sessionStorage.getItem(storageKey);
+  const sameScope = (slot: string) => slot.startsWith("large/") === large;
+  const items = new Map(
+    (await savedDrafts())
+      .filter((entry) => sameScope(entry.slot))
+      .map((entry) => [entry.slot, entry]),
+  );
   const { working } = await read();
-  for (const entry of checkpoints()) {
+  for (const entry of checkpoints().filter((entry) => sameScope(entry.slot))) {
     if (working.expenses[entry.draft.id]) {
       updateCheckpoint(checkpointPrefix + entry.slot, null, JSON.stringify(entry));
     } else if (entry.updated >= (items.get(entry.slot)?.updated ?? 0)) {
@@ -271,12 +277,16 @@ export async function openDraft() {
     }
   }
   const recent = [...items.values()].sort((a, b) => b.updated - a.updated);
-  const slots = new Set([preferred, ...recent.map((entry) => entry.slot), crypto.randomUUID()]);
+  const slots = new Set([
+    preferred,
+    ...recent.map((entry) => entry.slot),
+    (large ? "large/" : "") + crypto.randomUUID(),
+  ]);
   for (const slot of slots) {
     if (!slot) continue;
     const release = await claimDraft(slot);
     if (!release) continue;
-    sessionStorage.setItem("budget-draft-slot", slot);
+    sessionStorage.setItem(storageKey, slot);
     const saved = items.get(slot)?.draft;
     return {
       slot,
@@ -286,6 +296,16 @@ export async function openDraft() {
     };
   }
   throw new JournalError("Не удалось открыть форму записи");
+}
+
+export async function openDrafts() {
+  const record = await openDraft();
+  try {
+    return { record, large: await openDraft(true) };
+  } catch (error) {
+    record.release();
+    throw error;
+  }
 }
 
 export async function writeExpense(expense: Expense, original?: Expense, slot?: string) {

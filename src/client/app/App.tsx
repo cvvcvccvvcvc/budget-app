@@ -3,16 +3,18 @@ import type { FormEvent } from "react";
 import { flushSync } from "react-dom";
 import { formatMoney, journalDate, moneyInput } from "../../shared/model.ts";
 import type { Budget, Category, Expense } from "../../shared/model.ts";
+import { Budgets } from "../features/budgets/Budgets.tsx";
 import { CategoryDot, categoryHue } from "../features/categories/Categories.tsx";
 import {
   blankDraft,
   deleteExpense,
   isDirty,
   JournalError,
-  openDraft,
+  openDrafts,
   read,
   saveDraft,
   subscribe,
+  writeBudget,
   writeCategory,
   writeExpense,
 } from "../data/journal.ts";
@@ -148,11 +150,16 @@ function Brand() {
   );
 }
 
+type Page = "record" | "overview" | "budget" | "large";
+type OpenedDrafts = Awaited<ReturnType<typeof openDrafts>>;
+type Drafts = { record: Draft; large: Draft };
+
 export function App() {
   const [journal, setJournal] = useState<Journal>();
-  const [draft, setDraft] = useState<Draft>();
+  const [drafts, setDrafts] = useState<Drafts>();
   const [editing, setEditing] = useState<{ original: Expense; draft: Draft }>();
-  const [page, setPage] = useState<"record" | "overview">("record");
+  const [page, setPage] = useState<Page>("record");
+  const [addingLarge, setAddingLarge] = useState(false);
   const [month, setMonth] = useState(() => journalDate().slice(0, 7));
   const [notice, setNotice] = useState("");
   const [storageError, setStorageError] = useState("");
@@ -164,7 +171,7 @@ export function App() {
   const [accountBusy, setAccountBusy] = useState(false);
   const [discard, setDiscard] = useState(false);
   const titleRef = useRef<HTMLInputElement>(null);
-  const slot = useRef<Awaited<ReturnType<typeof openDraft>> | null>(null);
+  const slots = useRef<OpenedDrafts | null>(null);
   const loadingDraft = useRef<Promise<void> | null>(null);
   const sync = useRef<ReturnType<typeof createSync> | null>(null);
 
@@ -173,20 +180,23 @@ export function App() {
       const current = await read();
       setJournal(current);
       if (!current.trusted) {
-        slot.current?.release();
-        slot.current = null;
-        setDraft(undefined);
+        slots.current?.record.release();
+        slots.current?.large.release();
+        slots.current = null;
+        setDrafts(undefined);
+        setAddingLarge(false);
         setEditing(undefined);
         setPage("record");
-      } else if (!slot.current && !loadingDraft.current) {
-        loadingDraft.current = openDraft()
+      } else if (!slots.current && !loadingDraft.current) {
+        loadingDraft.current = openDrafts()
           .then(async (opened) => {
             if (!(await read()).trusted) {
-              opened.release();
+              opened.record.release();
+              opened.large.release();
               return;
             }
-            slot.current = opened;
-            setDraft(opened.draft);
+            slots.current = opened;
+            setDrafts({ record: opened.record.draft, large: opened.large.draft });
           })
           .finally(() => {
             loadingDraft.current = null;
@@ -215,8 +225,16 @@ export function App() {
     function resume() {
       if (document.hidden) return;
       const today = journalDate();
-      setDraft((current) =>
-        current && !slot.current?.started ? { ...current, date: today } : current,
+      setDrafts(
+        (current) =>
+          current && {
+            record: !slots.current?.record.started
+              ? { ...current.record, date: today }
+              : current.record,
+            large: !slots.current?.large.started
+              ? { ...current.large, date: today }
+              : current.large,
+          },
       );
       void refresh().then(() => engine.wake());
     }
@@ -239,7 +257,8 @@ export function App() {
       window.removeEventListener("budget-offline-error", offlineSetupFailed);
       window.removeEventListener("focus", resume);
       document.removeEventListener("visibilitychange", resume);
-      slot.current?.release();
+      slots.current?.record.release();
+      slots.current?.large.release();
     };
   }, [refresh]);
 
@@ -249,11 +268,19 @@ export function App() {
     return () => clearTimeout(timer);
   }, [notice]);
 
+  function navigate(next: Page) {
+    setEditing(undefined);
+    setAddingLarge(false);
+    setPage(next);
+  }
+
   function record() {
-    flushSync(() => {
-      setEditing(undefined);
-      setPage("record");
-    });
+    flushSync(() => navigate("record"));
+    titleRef.current?.focus();
+  }
+
+  function recordLarge() {
+    flushSync(() => setAddingLarge(true));
     titleRef.current?.focus();
   }
 
@@ -268,18 +295,20 @@ export function App() {
         date: expense.spentOn,
       },
     });
-    setPage("record");
   }
+
+  const scope = page === "large" ? "large" : "record";
 
   function updateDraft(next: Draft) {
     if (editing) {
       setEditing({ ...editing, draft: next });
       return;
     }
-    if (!slot.current) return;
-    slot.current.started = true;
-    setDraft(next);
-    void saveDraft(next, slot.current.slot).catch(() => {
+    const slot = slots.current?.[scope];
+    if (!slot) return;
+    slot.started = true;
+    setDrafts((current) => current && { ...current, [scope]: next });
+    void saveDraft(next, slot.slot).catch(() => {
       setStorageError(
         "Не удалось сохранить черновик. Оставьте форму открытой до сохранения покупки.",
       );
@@ -292,15 +321,19 @@ export function App() {
   }
 
   async function save(expense: Expense, original?: Expense) {
-    await writeExpense(expense, original, editing ? undefined : slot.current?.slot);
+    const slot = slots.current?.[scope];
+    await writeExpense(expense, original, editing ? undefined : slot?.slot);
     setStorageError("");
     if (editing) {
       setEditing(undefined);
-      setPage("overview");
+      setPage(expense.large ? "large" : "overview");
     } else {
-      const next = blankDraft();
-      if (slot.current) slot.current.started = false;
-      setDraft(next);
+      if (slot) slot.started = false;
+      setDrafts((current) => current && { ...current, [scope]: blankDraft() });
+      if (expense.large) {
+        setAddingLarge(false);
+        setMonth(expense.spentOn.slice(0, 7));
+      }
     }
     setNotice(`Сохранено · ${formatMoney(expense.amountKopecks)}`);
     await refresh();
@@ -310,7 +343,6 @@ export function App() {
   async function remove(expense: Expense) {
     await deleteExpense(expense.id, expense);
     setEditing(undefined);
-    setPage("overview");
     setNotice("Покупка удалена");
     await refresh();
     syncAfterWrite();
@@ -318,6 +350,12 @@ export function App() {
 
   async function categoryChange(category: Category, previous?: Category) {
     await writeCategory(category, previous);
+    await refresh();
+    syncAfterWrite();
+  }
+
+  async function budgetChange(budget: Budget | undefined, previous?: Budget) {
+    await writeBudget(budget, previous);
     await refresh();
     syncAfterWrite();
   }
@@ -357,7 +395,7 @@ export function App() {
           ? "Синхронизировано"
           : "На устройстве";
 
-  if (!journal?.trusted || !draft) {
+  if (!journal?.trusted || !drafts) {
     return (
       <main className="login-page">
         <Brand />
@@ -390,13 +428,30 @@ export function App() {
           <button
             type="button"
             aria-current={page === "overview" ? "page" : undefined}
-            onClick={() => {
-              setEditing(undefined);
-              setPage("overview");
-            }}
+            onClick={() => navigate("overview")}
           >
             <span className="nav-icon overview-icon" aria-hidden="true" />
             Обзор
+          </button>
+          <button
+            type="button"
+            aria-current={page === "budget" ? "page" : undefined}
+            onClick={() => navigate("budget")}
+          >
+            <span className="nav-icon budget-icon" aria-hidden="true">
+              ₽
+            </span>
+            Бюджет
+          </button>
+          <button
+            type="button"
+            aria-current={page === "large" ? "page" : undefined}
+            onClick={() => navigate("large")}
+          >
+            <span className="nav-icon large-icon" aria-hidden="true">
+              ◇
+            </span>
+            Крупные траты
           </button>
         </nav>
       </aside>
@@ -430,10 +485,20 @@ export function App() {
               Офлайн-запуск не подготовлен. Обновите страницу при подключении к сети.
             </p>
           )}
-          {page === "record" ? (
+          {syncError && (
+            <p className="error" role="alert">
+              {syncError}
+            </p>
+          )}
+          {page === "record" || addingLarge || editing ? (
             <ExpenseForm
-              key={editing?.original.id ?? "new"}
-              draft={editing?.draft ?? draft}
+              key={editing?.original.id ?? scope}
+              draft={editing?.draft ?? drafts[scope]}
+              large={editing ? !!editing.original.large : addingLarge}
+              onBudget={(forMonth) => {
+                setMonth(forMonth);
+                navigate("budget");
+              }}
               original={editing?.original}
               snapshot={journal.working}
               titleRef={titleRef}
@@ -443,8 +508,15 @@ export function App() {
               onCategory={categoryChange}
               onCancel={() => {
                 setEditing(undefined);
-                setPage("overview");
+                setAddingLarge(false);
               }}
+            />
+          ) : page === "budget" ? (
+            <Budgets
+              snapshot={journal.working}
+              month={month}
+              onMonth={setMonth}
+              onWrite={budgetChange}
             />
           ) : (
             <Overview
@@ -452,7 +524,8 @@ export function App() {
               month={month}
               onMonth={setMonth}
               onEdit={edit}
-              onRecord={record}
+              large={page === "large"}
+              onRecord={page === "large" ? recordLarge : record}
             />
           )}
           <div className={notice ? "notice" : ""} role="status">
