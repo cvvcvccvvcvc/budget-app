@@ -1,5 +1,7 @@
+import type { CSSProperties } from "react";
 import { formatMoney, summarize } from "../../../shared/model.ts";
 import type { Expense, Snapshot } from "../../../shared/model.ts";
+import { CategoryDot, categoryHue, hueColor } from "../categories/Categories.tsx";
 
 const months = new Intl.DateTimeFormat("ru-RU", {
   month: "long",
@@ -73,19 +75,34 @@ export function Overview({
           <section className="report" aria-labelledby="report-title">
             <h2 id="report-title">Категории</h2>
             <ul className="card break-down">
-              {categories.map(({ id, name, amount }) => (
-                <li key={id ?? "none"}>
-                  <div className="line">
-                    <span>{name}</span>
-                    <b>{formatMoney(amount)}</b>
-                  </div>
-                  <progress
-                    value={Number((amount * 10_000n) / total)}
-                    max={10_000}
-                    aria-label={name}
-                  />
-                </li>
-              ))}
+              {categories.map(({ id, name, amount }) => {
+                const hue = id === null ? undefined : categoryHue(snapshot.categories[id]);
+                return (
+                  <li key={id ?? "none"}>
+                    <div className="line">
+                      <span>
+                        {hue !== undefined && (
+                          <>
+                            <CategoryDot hue={hue} />{" "}
+                          </>
+                        )}
+                        {name}
+                      </span>
+                      <b>{formatMoney(amount)}</b>
+                    </div>
+                    <progress
+                      value={Number((amount * 10_000n) / total)}
+                      max={10_000}
+                      aria-label={name}
+                      style={
+                        hue === undefined
+                          ? undefined
+                          : ({ "--category-progress": hueColor(hue) } as CSSProperties)
+                      }
+                    />
+                  </li>
+                );
+              })}
             </ul>
           </section>
           <section className="report" aria-labelledby="purchases-title">
@@ -100,9 +117,16 @@ export function Overview({
                         <span>
                           <b>{expense.title}</b>
                           <small>
-                            {expense.categoryId
-                              ? snapshot.categories[expense.categoryId].name
-                              : "Без категории"}
+                            {expense.categoryId ? (
+                              <>
+                                <CategoryDot
+                                  hue={categoryHue(snapshot.categories[expense.categoryId])}
+                                />{" "}
+                                {snapshot.categories[expense.categoryId].name}
+                              </>
+                            ) : (
+                              "Без категории"
+                            )}
                           </small>
                         </span>
                         <strong>{formatMoney(expense.amountKopecks)}</strong>

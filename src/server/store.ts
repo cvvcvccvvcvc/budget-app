@@ -1,7 +1,13 @@
 import { createHash, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
-import { emptySnapshot, hasNewFutureDate, headSchema } from "../shared/model.ts";
+import {
+  emptySnapshot,
+  hasNewFutureDate,
+  headSchema,
+  missingCategoryHues,
+  withCategoryHues,
+} from "../shared/model.ts";
 import type { Head, Push } from "../shared/model.ts";
 
 function transaction<T>(db: DatabaseSync, run: () => T): T {
@@ -22,14 +28,20 @@ export function openStore(path: string) {
     db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA busy_timeout = 5000");
     transaction(db, () => {
       const currentVersion = db.prepare("PRAGMA user_version").get()?.user_version;
-      if (currentVersion === 1) return;
-      if (currentVersion !== 0) throw new Error("Unsupported SQLite schema");
-      db.exec(readFileSync(new URL("../../migrations/001_initial.sql", import.meta.url), "utf8"));
-      db.prepare("INSERT INTO sync_state VALUES (1, ?, 0, ?)").run(
-        randomUUID(),
-        JSON.stringify(emptySnapshot()),
+      if (currentVersion === 2) return;
+      if (currentVersion !== 0 && currentVersion !== 1)
+        throw new Error("Unsupported SQLite schema");
+      if (currentVersion === 0) {
+        db.exec(readFileSync(new URL("../../migrations/001_initial.sql", import.meta.url), "utf8"));
+        db.prepare("INSERT INTO sync_state VALUES (1, ?, 0, ?)").run(
+          randomUUID(),
+          JSON.stringify(emptySnapshot()),
+        );
+      }
+      db.exec(
+        readFileSync(new URL("../../migrations/002_category_hues.sql", import.meta.url), "utf8"),
       );
-      db.exec("PRAGMA user_version = 1");
+      db.exec("PRAGMA user_version = 2");
     });
   } catch (error) {
     db.close();
@@ -49,16 +61,22 @@ export function openStore(path: string) {
       const current = head();
       if (request.generation !== current.generation) return { status: 409 as const, body: current };
       const previous = db
-        .prepare("SELECT digest, revision FROM accepted_requests WHERE id = ?")
+        .prepare(
+          "SELECT digest, revision, preserved_category_hues FROM accepted_requests WHERE id = ?",
+        )
         .get(request.requestId);
       if (previous) {
         if (previous.digest !== rawBodyDigest) return { status: 422 as const };
+        if (typeof previous.revision !== "number") throw new Error("Invalid request revision");
         return {
           status: 200 as const,
           body: {
             generation: request.generation,
             revision: previous.revision,
-            snapshot: request.snapshot,
+            snapshot:
+              typeof previous.preserved_category_hues === "string"
+                ? withCategoryHues(request.snapshot, JSON.parse(previous.preserved_category_hues))
+                : request.snapshot,
           },
         };
       }
@@ -74,19 +92,21 @@ export function openStore(path: string) {
         return { status: 422 as const, body: { error: "future-expense-date" } };
       }
       const revision = current.revision + 1;
+      const preservedHues = missingCategoryHues(request.snapshot, current.snapshot);
+      const snapshot = withCategoryHues(request.snapshot, preservedHues);
       db.prepare("UPDATE sync_state SET revision = ?, snapshot = ? WHERE singleton = 1").run(
         revision,
-        JSON.stringify(request.snapshot),
+        JSON.stringify(snapshot),
       );
-      db.prepare("INSERT INTO accepted_requests VALUES (?, ?, ?)").run(
+      db.prepare(
+        "INSERT INTO accepted_requests (id, digest, revision, preserved_category_hues) VALUES (?, ?, ?, ?)",
+      ).run(
         request.requestId,
         rawBodyDigest,
         revision,
+        Object.keys(preservedHues).length ? JSON.stringify(preservedHues) : null,
       );
-      return {
-        status: 200 as const,
-        body: { generation: request.generation, revision, snapshot: request.snapshot },
-      };
+      return { status: 200 as const, body: { generation: request.generation, revision, snapshot } };
     });
   }
 

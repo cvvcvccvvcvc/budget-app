@@ -3,6 +3,7 @@ import type { FormEvent } from "react";
 import { flushSync } from "react-dom";
 import { formatMoney, journalDate, moneyInput } from "../../shared/model.ts";
 import type { Category, Expense } from "../../shared/model.ts";
+import { CategoryDot, categoryHue } from "../features/categories/Categories.tsx";
 import {
   blankDraft,
   deleteExpense,
@@ -98,10 +99,13 @@ function ExpenseValue({
 }
 
 function CategoryValue({ category }: { category?: Category }) {
+  if (!category) return null;
+  const hue = categoryHue(category);
   return (
     <p>
-      {category?.name}
-      {category?.archived ? " · архив" : ""}
+      <CategoryDot hue={hue} /> {category.name}
+      {category.archived ? " · архив" : ""}
+      <small> · {hue}°</small>
     </p>
   );
 }

@@ -4,7 +4,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { headSchema, emptySnapshot, journalDate } from "../shared/model.ts";
+import { categoryColorHeader, headSchema, emptySnapshot, journalDate } from "../shared/model.ts";
 import { makeApp } from "./app.ts";
 import { hashPassword } from "./auth.ts";
 
@@ -56,12 +56,17 @@ test("session, origin, CAS and durable retry survive reopening the database", as
         },
       },
     };
-    const push = (payload: unknown) =>
+    const push = (payload: unknown, colors = false) =>
       app.inject({
         method: "PUT",
         url: "/api/sync",
         payload: JSON.stringify(payload),
-        headers: { cookie, origin, "content-type": "application/json" },
+        headers: {
+          cookie,
+          origin,
+          "content-type": "application/json",
+          ...(colors ? { [categoryColorHeader]: "1" } : {}),
+        },
       });
 
     assert.equal((await push({ ...body, generation: randomUUID() })).statusCode, 409);
@@ -88,6 +93,56 @@ test("session, origin, CAS and durable retry survive reopening the database", as
     app = await makeApp(config);
     assert.deepEqual((await push(body)).json(), saved.json());
     assert.equal((await push({ ...body, snapshot: emptySnapshot() })).statusCode, 422);
+    const categoryId = randomUUID();
+    const category = { id: categoryId, name: "Еда", archived: false };
+    const colored = {
+      ...body,
+      requestId: randomUUID(),
+      baseRevision: 2,
+      snapshot: { ...body.snapshot, categories: { [categoryId]: { ...category, hue: 220 } } },
+    };
+    assert.equal(
+      headSchema.parse((await push(colored, true)).json()).snapshot.categories[categoryId].hue,
+      220,
+    );
+    const legacy = {
+      ...colored,
+      requestId: randomUUID(),
+      baseRevision: 3,
+      snapshot: {
+        ...colored.snapshot,
+        categories: { [categoryId]: { ...category, name: "Продукты" } },
+      },
+    };
+    const legacyAcknowledgement = headSchema.parse((await push(legacy)).json());
+    assert.equal(legacyAcknowledgement.snapshot.categories[categoryId].hue, undefined);
+    assert.equal(legacyAcknowledgement.snapshot.categories[categoryId].name, "Продукты");
+    const fresh = {
+      ...colored,
+      requestId: randomUUID(),
+      baseRevision: 4,
+      snapshot: {
+        ...colored.snapshot,
+        categories: { [categoryId]: { ...category, name: "Продукты", hue: 25 } },
+      },
+    };
+    assert.equal((await push(fresh, true)).statusCode, 200);
+    await app.close();
+    app = await makeApp(config);
+    assert.equal(
+      headSchema.parse((await push(legacy, true)).json()).snapshot.categories[categoryId].hue,
+      220,
+    );
+    const current = await app.inject({
+      url: "/api/sync",
+      headers: { cookie, [categoryColorHeader]: "1" },
+    });
+    assert.equal(headSchema.parse(current.json()).snapshot.categories[categoryId].hue, 25);
+    const legacyHead = await app.inject({ url: "/api/sync", headers: { cookie } });
+    assert.equal(
+      headSchema.parse(legacyHead.json()).snapshot.categories[categoryId].hue,
+      undefined,
+    );
     assert.equal(
       (await app.inject({ url: "/api/session", method: "DELETE", headers: { cookie, origin } }))
         .statusCode,

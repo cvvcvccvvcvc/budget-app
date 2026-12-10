@@ -18,6 +18,7 @@ export const categorySchema = z.strictObject({
   id: idSchema,
   name: categoryNameSchema,
   archived: z.boolean(),
+  hue: z.number().int().min(0).max(359).optional(),
 });
 
 export const snapshotSchema = z
@@ -118,7 +119,15 @@ export function sameExpense(a?: Expense, b?: Expense) {
 }
 
 export function sameCategory(a?: Category, b?: Category) {
-  return a === b || (!!a && !!b && a.id === b.id && a.name === b.name && a.archived === b.archived);
+  return (
+    a === b ||
+    (!!a &&
+      !!b &&
+      a.id === b.id &&
+      a.name === b.name &&
+      a.archived === b.archived &&
+      a.hue === b.hue)
+  );
 }
 
 function sameCollection<T>(
@@ -137,21 +146,25 @@ export function sameSnapshot(a: Snapshot, b: Snapshot) {
   );
 }
 
-export function recentCategories(snapshot: Snapshot) {
-  const seen = new Set<string>();
-  const result: Category[] = [];
-  const expenses = Object.values(snapshot.expenses).sort(
-    (a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id),
-  );
-  for (const { categoryId } of expenses) {
-    if (!categoryId || seen.has(categoryId)) continue;
-    const category = snapshot.categories[categoryId];
-    if (!category || category.archived) continue;
-    seen.add(categoryId);
-    result.push(category);
-    if (result.length === 3) break;
+export const categoryColorHeader = "x-budget-category-colors";
+
+export function missingCategoryHues(snapshot: Snapshot, source: Snapshot) {
+  const hues: Record<string, number> = {};
+  for (const [id, category] of Object.entries(snapshot.categories)) {
+    const previousHue = source.categories[id]?.hue;
+    if (category.hue === undefined && previousHue !== undefined) hues[id] = previousHue;
   }
-  return result;
+  return hues;
+}
+
+export function withCategoryHues(snapshot: Snapshot, hues: Record<string, number>): Snapshot {
+  if (!Object.keys(hues).length) return snapshot;
+  const categories = { ...snapshot.categories };
+  for (const [id, hue] of Object.entries(hues)) {
+    if (categories[id]?.hue === undefined && categories[id])
+      categories[id] = { ...categories[id], hue };
+  }
+  return { ...snapshot, categories };
 }
 
 export function summarize(snapshot: Snapshot, month: string) {

@@ -1,193 +1,270 @@
-import { useState } from "react";
-import type { FormEvent } from "react";
-import { Dialog } from "../../app/Dialog.tsx";
+import { useRef, useState } from "react";
+import type { KeyboardEvent } from "react";
 import { categoryNameSchema } from "../../../shared/model.ts";
 import type { Category } from "../../../shared/model.ts";
+
+const palette = [148, 32, 211, 340, 266, 49, 178, 8];
+
+export function categoryHue(category: Category) {
+  return category.hue ?? palette[parseInt(category.id.slice(-4), 16) % palette.length];
+}
+
+export function hueColor(hue: number) {
+  return `hsl(${hue} 40% 42%)`;
+}
+
+export function CategoryDot({ hue }: { hue: number }) {
+  return (
+    <span className="category-dot" aria-hidden="true" style={{ backgroundColor: hueColor(hue) }} />
+  );
+}
+
+function Palette({ hue, onHue }: { hue: number; onHue: (hue: number) => void }) {
+  return (
+    <label className="category-palette">
+      <CategoryDot hue={hue} />
+      <input
+        type="range"
+        min="0"
+        max="359"
+        aria-label="Оттенок категории"
+        value={hue}
+        onChange={(event) => onHue(event.target.valueAsNumber)}
+      />
+    </label>
+  );
+}
 
 export function Categories({
   categories,
   selected,
-  initial,
   onSelect,
   onChange,
-  onClose,
 }: {
   categories: Record<string, Category>;
   selected: string | null;
-  initial: "pick" | "new";
-  onSelect: (id: string | null) => void;
+  onSelect: (id: string | null, focusAmount?: boolean) => void;
   onChange: (category: Category, previous?: Category) => Promise<void>;
-  onClose: () => void;
 }) {
-  const [view, setView] = useState<"pick" | "manage" | "new" | "rename">(initial);
-  const [returnTo, setReturnTo] = useState<"pick" | "manage">("pick");
-  const [editing, setEditing] = useState<Category>();
   const [name, setName] = useState("");
+  const [hue, setHue] = useState<number>();
+  const [showPalette, setShowPalette] = useState(false);
+  const [editor, setEditor] = useState<{ original: Category; draft: Category }>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const locked = useRef(false);
+  const newNameRef = useRef<HTMLInputElement>(null);
   const sorted = Object.values(categories).sort((a, b) => a.name.localeCompare(b.name, "ru"));
-  const active = sorted.filter((category) => !category.archived);
-  const archived = sorted.filter((category) => category.archived);
+  const active = sorted.filter((category) => !category.archived || category.id === selected);
+  const archived = sorted.filter((category) => category.archived && category.id !== selected);
+  const nextHue = hue ?? palette[sorted.length % palette.length];
 
-  function chooseView(next: typeof view) {
+  async function commit(category: Category, previous?: Category) {
+    if (locked.current) return false;
+    const valid = categoryNameSchema.safeParse(category.name);
+    if (!valid.success) {
+      setError("Введите название категории");
+      return false;
+    }
+    locked.current = true;
+    setBusy(true);
     setError("");
-    setView(next);
+    try {
+      await onChange({ ...category, name: valid.data }, previous);
+      return true;
+    } catch {
+      setError("Не удалось сохранить категорию. Попробуйте ещё раз.");
+      return false;
+    } finally {
+      locked.current = false;
+      setBusy(false);
+    }
   }
 
-  function edit(category?: Category) {
-    setEditing(category);
-    setReturnTo(view === "manage" ? "manage" : "pick");
-    setName(category?.name ?? "");
-    chooseView(category ? "rename" : "new");
+  async function add() {
+    if (!name.trim()) return;
+    const category = { id: crypto.randomUUID(), name, archived: false, hue: nextHue };
+    if (!(await commit(category))) return;
+    onSelect(category.id, false);
+    setName("");
+    setHue(undefined);
+    setShowPalette(false);
+    newNameRef.current?.focus();
   }
 
-  async function save(event: FormEvent) {
+  async function edit(category: Category, previous: Category) {
+    if (!(await commit(category, previous))) return;
+    if (category.archived && selected === category.id) onSelect(null, false);
+    setEditor(undefined);
+  }
+
+  function onEnter(event: KeyboardEvent<HTMLInputElement>, action: () => void) {
+    if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
     event.preventDefault();
-    if (busy) return;
-    const valid = categoryNameSchema.safeParse(name);
-    if (!valid.success) return setError("Введите название до 80 символов");
-    setBusy(true);
-    try {
-      const category = {
-        id: editing?.id ?? crypto.randomUUID(),
-        name: valid.data,
-        archived: editing?.archived ?? false,
-      };
-      await onChange(category, editing);
-      if (view === "new" && returnTo === "pick") onSelect(category.id);
-      else chooseView(returnTo);
-    } catch {
-      setError("Не удалось сохранить категорию. Переоткройте список и попробуйте ещё раз.");
-    } finally {
-      setBusy(false);
-    }
+    action();
   }
 
-  async function archive(category: Category) {
-    if (busy) return;
-    setBusy(true);
-    setError("");
-    try {
-      await onChange({ ...category, archived: !category.archived }, category);
-    } catch {
-      setError("Не удалось изменить категорию. Попробуйте ещё раз.");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  const titles = {
-    pick: "Категория",
-    manage: "Управление категориями",
-    new: "Новая категория",
-    rename: "Переименовать",
-  };
   return (
-    <Dialog title={titles[view]} onClose={onClose}>
-      {view === "pick" && (
-        <>
-          <ul className="list pick-list">
-            <li>
-              <button type="button" aria-pressed={selected === null} onClick={() => onSelect(null)}>
-                Без категории
-              </button>
-            </li>
-            {active.map((category) => (
-              <li key={category.id}>
+    <fieldset className="category-field">
+      <legend>Категория</legend>
+      {!!active.length && (
+        <ul className="category-list">
+          {active.map((category) => (
+            <li key={category.id}>
+              <div className="category-row">
                 <button
                   type="button"
+                  className="category-choice"
                   aria-pressed={selected === category.id}
-                  onClick={() => onSelect(category.id)}
+                  onClick={() => onSelect(selected === category.id ? null : category.id)}
                 >
                   {category.name}
+                  {category.archived ? " · архив" : ""}
                 </button>
-              </li>
-            ))}
-          </ul>
-          <div className="actions">
-            <button type="button" className="secondary" onClick={() => edit()}>
-              Создать
-            </button>
-            <button type="button" className="secondary" onClick={() => chooseView("manage")}>
-              Управлять
-            </button>
-          </div>
-        </>
+                <button
+                  type="button"
+                  className="swatch-button"
+                  aria-label={`Настроить категорию «${category.name}»`}
+                  title="Цвет и название"
+                  aria-expanded={editor?.original.id === category.id}
+                  onClick={() => {
+                    setError("");
+                    setShowPalette(false);
+                    setEditor(
+                      editor?.original.id === category.id
+                        ? undefined
+                        : { original: category, draft: category },
+                    );
+                  }}
+                >
+                  <CategoryDot hue={categoryHue(category)} />
+                </button>
+              </div>
+              {editor?.original.id === category.id && (
+                <div className="category-editor">
+                  <input
+                    aria-label="Название категории"
+                    maxLength={80}
+                    value={editor.draft.name}
+                    onKeyDown={(event) =>
+                      onEnter(event, () => void edit(editor.draft, editor.original))
+                    }
+                    onChange={(event) =>
+                      setEditor({ ...editor, draft: { ...editor.draft, name: event.target.value } })
+                    }
+                  />
+                  <Palette
+                    hue={categoryHue(editor.draft)}
+                    onHue={(value) =>
+                      setEditor({ ...editor, draft: { ...editor.draft, hue: value } })
+                    }
+                  />
+                  <div className="category-actions">
+                    <button
+                      type="button"
+                      className="plain"
+                      disabled={busy}
+                      onClick={() =>
+                        void edit({ ...category, archived: !category.archived }, editor.original)
+                      }
+                    >
+                      {category.archived ? "Вернуть" : "В архив"}
+                    </button>
+                    <button
+                      type="button"
+                      className="plain"
+                      onClick={() => {
+                        setError("");
+                        setEditor(undefined);
+                      }}
+                    >
+                      Отмена
+                    </button>
+                    <button
+                      type="button"
+                      className="plain category-confirm"
+                      disabled={busy}
+                      onClick={() => void edit(editor.draft, editor.original)}
+                    >
+                      Готово
+                    </button>
+                  </div>
+                </div>
+              )}
+            </li>
+          ))}
+        </ul>
       )}
-      {view === "manage" && (
-        <>
-          <p className="muted">Прошлые покупки сохранят категорию.</p>
-          <ul className="list manage-list">
-            {active.map((category) => (
-              <li className="line" key={category.id}>
-                <button type="button" className="plain" onClick={() => edit(category)}>
-                  {category.name}
-                </button>
-                <button
-                  type="button"
-                  className="secondary"
-                  disabled={busy}
-                  onClick={() => void archive(category)}
-                >
-                  Убрать
-                </button>
-              </li>
-            ))}
-          </ul>
-          {!!archived.length && <h3>Архив</h3>}
-          <ul className="list manage-list">
+      <div className="category-row category-new">
+        <button
+          type="button"
+          className="swatch-button"
+          aria-label="Цвет новой категории"
+          aria-expanded={showPalette}
+          onClick={() => {
+            setEditor(undefined);
+            setError("");
+            setShowPalette(!showPalette);
+          }}
+        >
+          <CategoryDot hue={nextHue} />
+        </button>
+        <input
+          ref={newNameRef}
+          className="category-name"
+          placeholder="Новая категория"
+          aria-label="Новая категория"
+          maxLength={80}
+          value={name}
+          readOnly={busy}
+          enterKeyHint="done"
+          onKeyDown={(event) => onEnter(event, () => void add())}
+          onChange={(event) => {
+            setName(event.target.value);
+            setError("");
+          }}
+        />
+        {name.trim() && (
+          <button
+            type="button"
+            className="swatch-button category-confirm"
+            aria-label="Добавить категорию"
+            title="Добавить категорию"
+            disabled={busy}
+            onClick={() => void add()}
+          >
+            +
+          </button>
+        )}
+      </div>
+      {showPalette && <Palette hue={nextHue} onHue={setHue} />}
+      {!!archived.length && (
+        <details className="category-archive">
+          <summary>Архив</summary>
+          <ul className="category-list">
             {archived.map((category) => (
-              <li className="line" key={category.id}>
-                <button type="button" className="plain" onClick={() => edit(category)}>
-                  {category.name}
-                </button>
+              <li className="category-row" key={category.id}>
+                <span>
+                  <CategoryDot hue={categoryHue(category)} /> {category.name}
+                </span>
                 <button
                   type="button"
-                  className="secondary"
+                  className="plain"
                   disabled={busy}
-                  onClick={() => void archive(category)}
+                  onClick={() => void edit({ ...category, archived: false }, category)}
                 >
                   Вернуть
                 </button>
               </li>
             ))}
           </ul>
-          <div className="actions">
-            <button type="button" className="secondary" onClick={() => chooseView("pick")}>
-              Назад
-            </button>
-            <button type="button" className="secondary" onClick={() => edit()}>
-              Создать
-            </button>
-          </div>
-        </>
-      )}
-      {(view === "new" || view === "rename") && (
-        <form className="stack" onSubmit={(event) => void save(event)}>
-          <label className="field">
-            Название
-            <input
-              autoFocus
-              maxLength={80}
-              value={name}
-              onChange={(event) => setName(event.target.value)}
-            />
-          </label>
-          <div className="actions">
-            <button type="button" className="secondary" onClick={() => chooseView(returnTo)}>
-              Назад
-            </button>
-            <button type="submit" className="primary" disabled={busy}>
-              Сохранить
-            </button>
-          </div>
-        </form>
+        </details>
       )}
       {error && (
         <p className="error" role="alert">
           {error}
         </p>
       )}
-    </Dialog>
+    </fieldset>
   );
 }

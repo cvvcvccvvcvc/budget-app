@@ -1,12 +1,10 @@
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import type { FormEvent, RefObject } from "react";
-import { flushSync } from "react-dom";
 import {
   formatMoney,
   journalDate,
   futureExpenseMessage,
   parseMoney,
-  recentCategories,
   titleSchema,
   dateSchema,
 } from "../../../shared/model.ts";
@@ -39,7 +37,6 @@ export function ExpenseForm({
   onCancel: () => void;
   onCategory: Parameters<typeof Categories>[0]["onChange"];
 }) {
-  const [picker, setPicker] = useState<"pick" | "new">();
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [conflict, setConflict] = useState<EditIntent>();
   const [errors, setErrors] = useState<{
@@ -54,13 +51,15 @@ export function ExpenseForm({
   const dateRef = useRef<HTMLInputElement>(null);
   const now = new Date();
   const today = journalDate(0, now);
-  const latest = recentCategories(snapshot);
-  const category = draft.categoryId ? snapshot.categories[draft.categoryId] : undefined;
+  const currentDraft = useRef(draft);
+  useLayoutEffect(() => {
+    currentDraft.current = draft;
+  }, [draft]);
 
-  function select(id: string | null) {
-    onDraft({ ...draft, categoryId: id });
-    if (picker) flushSync(() => setPicker(undefined));
-    if (!draft.amount) amountRef.current?.focus();
+  function select(id: string | null, focusAmount = true) {
+    const current = currentDraft.current;
+    onDraft({ ...current, categoryId: id });
+    if (focusAmount && !current.amount) amountRef.current?.focus();
   }
 
   async function save(event?: FormEvent, baseline?: Expense, restore = false) {
@@ -170,42 +169,12 @@ export function ExpenseForm({
             </span>
           )}
         </label>
-        <fieldset className="category-field">
-          <legend>
-            Категория <span className="muted">по желанию</span>
-          </legend>
-          <div className="chips">
-            {latest.map(({ id, name }) => (
-              <button
-                type="button"
-                className="chip"
-                key={id}
-                aria-pressed={draft.categoryId === id}
-                onClick={() => select(draft.categoryId === id ? null : id)}
-              >
-                {name}
-              </button>
-            ))}
-            {category && !latest.some(({ id }) => id === category.id) && (
-              <button
-                type="button"
-                className="chip"
-                aria-pressed="true"
-                onClick={() => select(null)}
-              >
-                {category.name}
-                {category.archived ? " · архив" : ""} ×
-              </button>
-            )}
-            <button
-              type="button"
-              className="chip all"
-              onClick={() => setPicker(Object.keys(snapshot.categories).length ? "pick" : "new")}
-            >
-              {Object.keys(snapshot.categories).length ? "Все" : "+ Создать категорию"}
-            </button>
-          </div>
-        </fieldset>
+        <Categories
+          categories={snapshot.categories}
+          selected={draft.categoryId}
+          onSelect={select}
+          onChange={onCategory}
+        />
         <label className="field">
           Сумма, ₽
           <input
@@ -285,16 +254,6 @@ export function ExpenseForm({
         >
           Удалить покупку
         </button>
-      )}
-      {picker && (
-        <Categories
-          initial={picker}
-          selected={draft.categoryId}
-          categories={snapshot.categories}
-          onSelect={select}
-          onChange={onCategory}
-          onClose={() => setPicker(undefined)}
-        />
       )}
       {confirmDelete && original && (
         <Dialog title="Удалить покупку?" onClose={() => setConfirmDelete(false)}>

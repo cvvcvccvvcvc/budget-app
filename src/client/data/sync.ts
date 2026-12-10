@@ -1,5 +1,13 @@
 import { mergeSnapshots } from "../../shared/merge.ts";
-import { emptySnapshot, hasNewFutureDate, headSchema, sameSnapshot } from "../../shared/model.ts";
+import {
+  categoryColorHeader,
+  emptySnapshot,
+  hasNewFutureDate,
+  headSchema,
+  missingCategoryHues,
+  sameSnapshot,
+  withCategoryHues,
+} from "../../shared/model.ts";
 import type { Head, Push } from "../../shared/model.ts";
 import { change, isDirty, JournalError, read, wipeLocal } from "./journal.ts";
 
@@ -8,7 +16,9 @@ export class SignInError extends Error {}
 class SyncProtocolError extends Error {}
 
 function request(path: string, options?: RequestInit) {
-  return fetch(path, { ...options, signal: AbortSignal.timeout(12_000) });
+  const headers = new Headers(options?.headers);
+  if (path === "/api/sync") headers.set(categoryColorHeader, "1");
+  return fetch(path, { ...options, headers, signal: AbortSignal.timeout(12_000) });
 }
 
 function acceptHead(journal: Awaited<ReturnType<typeof read>>, head: Head) {
@@ -68,8 +78,13 @@ async function syncOnce(): Promise<SyncStatus> {
       await change((current) => {
         if (!current.trusted || current.pending?.id !== id) return false;
         current.pending = null;
-        if (response.ok) current.base = head;
-        else acceptHead(current, head);
+        if (response.ok) {
+          current.working = withCategoryHues(
+            current.working,
+            missingCategoryHues(current.working, head.snapshot),
+          );
+          current.base = head;
+        } else acceptHead(current, head);
         return true;
       });
       continue;

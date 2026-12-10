@@ -6,7 +6,8 @@ import rateLimit from "@fastify/rate-limit";
 import Fastify from "fastify";
 import type { FastifyRequest } from "fastify";
 import { z } from "zod";
-import { pushSchema } from "../shared/model.ts";
+import { categoryColorHeader, pushSchema } from "../shared/model.ts";
+import type { Head } from "../shared/model.ts";
 import { passwordChecker } from "./auth.ts";
 import { digest, openStore } from "./store.ts";
 
@@ -103,9 +104,20 @@ export async function makeApp(config: Config) {
     return reply.clearCookie(cookie, cookieOptions).code(204).send();
   });
 
+  function wireHead(request: FastifyRequest, head: Head): Head {
+    if (request.headers[categoryColorHeader] === "1") return head;
+    const categories = Object.fromEntries(
+      Object.values(head.snapshot.categories).map(({ id, name, archived }) => [
+        id,
+        { id, name, archived },
+      ]),
+    );
+    return { ...head, snapshot: { ...head.snapshot, categories } };
+  }
+
   app.get("/api/sync", async (request, reply) => {
     if (!session(request)) return reply.code(401).send();
-    return store.head();
+    return wireHead(request, store.head());
   });
 
   // Preserve the request bytes for durable idempotency, including across restarts.
@@ -126,7 +138,9 @@ export async function makeApp(config: Config) {
       const incoming = pushSchema.safeParse(json);
       if (!incoming.success) return reply.code(422).send();
       const result = store.push(incoming.data, digest(request.body));
-      return reply.code(result.status).send("body" in result ? result.body : undefined);
+      if (result.status === 422)
+        return reply.code(422).send("body" in result ? result.body : undefined);
+      return reply.code(result.status).send(wireHead(request, result.body));
     });
   });
 
