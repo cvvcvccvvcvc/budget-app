@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { flushSync } from "react-dom";
-import { formatMoney, localDate, moneyInput } from "../../shared/model.ts";
+import { formatMoney, journalDate, moneyInput } from "../../shared/model.ts";
 import type { Category, Expense } from "../../shared/model.ts";
 import {
   blankDraft,
@@ -122,7 +122,7 @@ export function App() {
   const [draft, setDraft] = useState<Draft>();
   const [editing, setEditing] = useState<{ original: Expense; draft: Draft }>();
   const [page, setPage] = useState<"record" | "overview">("record");
-  const [month, setMonth] = useState(() => localDate().slice(0, 7));
+  const [month, setMonth] = useState(() => journalDate().slice(0, 7));
   const [notice, setNotice] = useState("");
   const [storageError, setStorageError] = useState("");
   const [offlineError, setOfflineError] = useState(false);
@@ -183,7 +183,7 @@ export function App() {
     });
     function resume() {
       if (document.hidden) return;
-      const today = localDate();
+      const today = journalDate();
       setDraft((current) =>
         current && !slot.current?.started ? { ...current, date: today } : current,
       );

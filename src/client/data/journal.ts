@@ -1,6 +1,7 @@
 import {
   emptySnapshot,
-  localDate,
+  futureExpenseMessage,
+  journalDate,
   sameCategory,
   sameExpense,
   sameSnapshot,
@@ -43,7 +44,7 @@ const checkpointPrefix = "budget-pending-draft:";
 let connection: Promise<IDBDatabase> | undefined;
 
 export function blankDraft(): Draft {
-  return { id: crypto.randomUUID(), title: "", amount: "", categoryId: null, date: localDate() };
+  return { id: crypto.randomUUID(), title: "", amount: "", categoryId: null, date: journalDate() };
 }
 
 function database() {
@@ -161,7 +162,7 @@ function requireTrust(journal: Journal) {
 }
 
 function draftHasInput(draft: Draft) {
-  return draft.title || draft.amount || draft.categoryId || draft.date !== localDate();
+  return draft.title || draft.amount || draft.categoryId || draft.date !== journalDate();
 }
 
 export async function saveDraft(draft: Draft, slot: string) {
@@ -267,6 +268,7 @@ export async function openDraft() {
 export async function writeExpense(expense: Expense, original?: Expense, slot?: string) {
   await change((journal, store) => {
     requireTrust(journal);
+    if (expense.spentOn > journalDate()) throw new JournalError(futureExpenseMessage);
     const current = journal.working.expenses[expense.id];
     if (!original && current) return false;
     if (original && current && !sameExpense(original, current)) throw new EditConflict(current);

@@ -1,7 +1,14 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
-import { emptySnapshot, formatMoney, parseMoney, snapshotSchema, summarize } from "./model.ts";
+import {
+  emptySnapshot,
+  journalDate,
+  formatMoney,
+  parseMoney,
+  snapshotSchema,
+  summarize,
+} from "./model.ts";
 import type { Expense } from "./model.ts";
 import { mergeSnapshots } from "./merge.ts";
 
@@ -60,4 +67,13 @@ test("independent expenses merge and deletion versus edit remains a conflict", (
   assert.deepEqual(Object.keys(result.snapshot.expenses).sort(), [local.id, remote.id].sort());
   assert.equal(result.snapshot.categories[category.id].archived, true);
   assert.equal(snapshotSchema.safeParse(result.snapshot).success, true);
+});
+
+test("journal shortcuts follow the owner calendar across midnight and year boundaries", () => {
+  const before = new Date("2026-12-31T18:59:59Z");
+  const after = new Date("2026-12-31T19:00:00Z");
+  assert.equal(journalDate(0, before), "2026-12-31");
+  assert.equal(journalDate(0, after), "2027-01-01");
+  assert.equal(journalDate(1, after), "2026-12-31");
+  assert.equal(journalDate(2, after), "2026-12-30");
 });

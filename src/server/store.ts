@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
-import { emptySnapshot, headSchema } from "../shared/model.ts";
+import { emptySnapshot, hasNewFutureDate, headSchema } from "../shared/model.ts";
 import type { Head, Push } from "../shared/model.ts";
 
 function transaction<T>(db: DatabaseSync, run: () => T): T {
@@ -69,6 +69,9 @@ export function openStore(path: string) {
         )
       ) {
         return { status: 422 as const };
+      }
+      if (hasNewFutureDate(request.snapshot, current.snapshot)) {
+        return { status: 422 as const, body: { error: "future-expense-date" } };
       }
       const revision = current.revision + 1;
       db.prepare("UPDATE sync_state SET revision = ?, snapshot = ? WHERE singleton = 1").run(

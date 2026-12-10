@@ -1,5 +1,5 @@
 import { mergeSnapshots } from "../../shared/merge.ts";
-import { emptySnapshot, headSchema, sameSnapshot } from "../../shared/model.ts";
+import { emptySnapshot, hasNewFutureDate, headSchema, sameSnapshot } from "../../shared/model.ts";
 import type { Head, Push } from "../../shared/model.ts";
 import { change, isDirty, JournalError, read, wipeLocal } from "./journal.ts";
 
@@ -51,8 +51,18 @@ async function syncOnce(): Promise<SyncStatus> {
         body,
       });
       if (response.status === 401) return "login";
-      if (response.status === 422)
-        throw new SyncProtocolError("Сервер отклонил снимок. Локальные записи сохранены");
+      if (response.status === 422) {
+        const problem = await response.json().catch(() => null);
+        if (problem?.error !== "future-expense-date") {
+          throw new SyncProtocolError("Сервер отклонил снимок. Локальные записи сохранены");
+        }
+        await change((current) => {
+          if (!current.trusted || current.pending?.id !== id) return false;
+          current.pending = null;
+          return true;
+        });
+        continue;
+      }
       if (!response.ok && response.status !== 409) throw new Error("Сервер недоступен");
       const head = await decodeHead(response);
       await change((current) => {
@@ -76,6 +86,11 @@ async function syncOnce(): Promise<SyncStatus> {
           sameSnapshot(current.working, current.base.snapshot)
         )
           return false;
+        if (hasNewFutureDate(current.working, current.base.snapshot)) {
+          throw new SyncProtocolError(
+            "Чтобы синхронизировать журнал, исправьте даты будущих покупок в обзоре",
+          );
+        }
         const id = crypto.randomUUID();
         const body: Push = {
           generation: current.base.generation,

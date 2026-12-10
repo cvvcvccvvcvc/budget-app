@@ -4,7 +4,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { headSchema, emptySnapshot } from "../shared/model.ts";
+import { headSchema, emptySnapshot, journalDate } from "../shared/model.ts";
 import { makeApp } from "./app.ts";
 import { hashPassword } from "./auth.ts";
 
@@ -48,7 +48,7 @@ test("session, origin, CAS and durable retry survive reopening the database", as
           [id]: {
             id,
             title: "Кофе",
-            spentOn: "2026-12-01",
+            spentOn: journalDate(2),
             amountKopecks: 18050,
             createdAt: "2026-12-01T10:00:00.000Z",
             categoryId: null,
@@ -65,6 +65,16 @@ test("session, origin, CAS and durable retry survive reopening the database", as
       });
 
     assert.equal((await push({ ...body, generation: randomUUID() })).statusCode, 409);
+    const future = await push({
+      ...body,
+      snapshot: {
+        ...body.snapshot,
+        expenses: { [id]: { ...body.snapshot.expenses[id], spentOn: journalDate(-1) } },
+      },
+    });
+    assert.equal(future.statusCode, 422);
+    assert.deepEqual(future.json(), { error: "future-expense-date" });
+
     const saved = await push(body);
     assert.equal(saved.statusCode, 200);
     assert.equal(headSchema.parse(saved.json()).revision, 1);

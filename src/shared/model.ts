@@ -79,11 +79,28 @@ export function formatMoney(amount: number | bigint) {
   return rubles.format(BigInt(whole)) + (fraction ? `,${fraction}` : "") + "\u00a0₽";
 }
 
-export function localDate(date = new Date()) {
-  const year = String(date.getFullYear()).padStart(4, "0");
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
+const journalCalendar = new Intl.DateTimeFormat("sv-SE", {
+  timeZone: "Asia/Yekaterinburg",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
+
+export function journalDate(daysAgo = 0, now = new Date()) {
+  const today = journalCalendar.format(now);
+  if (!daysAgo) return today;
+  const date = new Date(today + "T12:00:00Z");
+  date.setUTCDate(date.getUTCDate() - daysAgo);
+  return date.toISOString().slice(0, 10);
+}
+
+export const futureExpenseMessage = "Дата покупки не может быть позже сегодня";
+
+export function hasNewFutureDate(snapshot: Snapshot, previous: Snapshot, today = journalDate()) {
+  return Object.values(snapshot.expenses).some(
+    (expense) =>
+      expense.spentOn > today && expense.spentOn !== previous.expenses[expense.id]?.spentOn,
+  );
 }
 
 export function sameExpense(a?: Expense, b?: Expense) {

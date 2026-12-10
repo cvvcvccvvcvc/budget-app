@@ -3,7 +3,8 @@ import type { FormEvent, RefObject } from "react";
 import { flushSync } from "react-dom";
 import {
   formatMoney,
-  localDate,
+  journalDate,
+  futureExpenseMessage,
   parseMoney,
   recentCategories,
   titleSchema,
@@ -39,7 +40,6 @@ export function ExpenseForm({
   onCategory: Parameters<typeof Categories>[0]["onChange"];
 }) {
   const [picker, setPicker] = useState<"pick" | "new">();
-  const [showDate, setShowDate] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [conflict, setConflict] = useState<EditIntent>();
   const [errors, setErrors] = useState<{
@@ -51,6 +51,9 @@ export function ExpenseForm({
   const [busy, setBusy] = useState(false);
   const locked = useRef(false);
   const amountRef = useRef<HTMLInputElement>(null);
+  const dateRef = useRef<HTMLInputElement>(null);
+  const now = new Date();
+  const today = journalDate(0, now);
   const latest = recentCategories(snapshot);
   const category = draft.categoryId ? snapshot.categories[draft.categoryId] : undefined;
 
@@ -65,18 +68,20 @@ export function ExpenseForm({
     const title = titleSchema.safeParse(draft.title);
     const amount = parseMoney(draft.amount);
     const date = dateSchema.safeParse(draft.date);
+    const inFuture = date.success && date.data > journalDate();
     const problems = {
       title: title.success ? undefined : "Введите название покупки",
       amount:
         amount === undefined
           ? "Введите положительную сумму, до двух знаков после запятой"
           : undefined,
-      date: date.success ? undefined : "Выберите дату покупки",
+      date: inFuture ? futureExpenseMessage : date.success ? undefined : "Выберите дату покупки",
     };
     setErrors(problems);
-    if (!title.success || amount === undefined || !date.success) {
+    if (!title.success || amount === undefined || !date.success || inFuture) {
       if (!title.success) titleRef.current?.focus();
       else if (amount === undefined) amountRef.current?.focus();
+      else dateRef.current?.focus();
       return;
     }
     if (locked.current) return;
@@ -95,7 +100,6 @@ export function ExpenseForm({
         baseline,
       );
       setConflict(undefined);
-      setShowDate(false);
     } catch (error) {
       if (error instanceof EditConflict)
         setConflict({ mode: "save", expense: error.current as Expense | undefined });
@@ -224,24 +228,46 @@ export function ExpenseForm({
             </span>
           )}
         </label>
-        {showDate ? (
-          <label className="field date-input">
-            Дата покупки
-            <input
-              type="date"
-              value={draft.date}
-              onChange={(event) => onDraft({ ...draft, date: event.target.value })}
-            />
-          </label>
-        ) : (
-          <div className="date-line">
-            <span>Дата покупки</span>
-            <button type="button" className="secondary" onClick={() => setShowDate(true)}>
-              {draft.date === localDate() ? "Сегодня" : draft.date.split("-").reverse().join(".")}
-            </button>
+        <fieldset className="date-field">
+          <legend>Дата покупки</legend>
+          <input
+            ref={dateRef}
+            type="date"
+            aria-label="Дата покупки"
+            aria-invalid={!!errors.date}
+            aria-describedby={errors.date ? "date-error" : undefined}
+            max={today}
+            value={draft.date}
+            onChange={(event) => {
+              setErrors({ ...errors, date: undefined });
+              onDraft({ ...draft, date: event.target.value });
+            }}
+          />
+          <div className="date-shortcuts">
+            {["Сегодня", "Вчера", "Позавчера"].map((label, daysAgo) => {
+              const date = journalDate(daysAgo, now);
+              return (
+                <button
+                  type="button"
+                  className="chip"
+                  key={label}
+                  aria-pressed={draft.date === date}
+                  onClick={() => {
+                    setErrors({ ...errors, date: undefined });
+                    onDraft({ ...draft, date });
+                  }}
+                >
+                  {label}
+                </button>
+              );
+            })}
           </div>
-        )}
-        {errors.date && <span className="error">{errors.date}</span>}
+          {errors.date && (
+            <span className="error" id="date-error">
+              {errors.date}
+            </span>
+          )}
+        </fieldset>
         <button className="primary save" disabled={busy} type="submit">
           Сохранить
         </button>
