@@ -8,10 +8,11 @@
 
 ## Выпуск
 
-1. Запустите `npm run verify` и зафиксируйте проверенную сборку. CI выполняет ту же проверку. Публикация в Git remote — по запросу.
-2. Перед обновлением создайте и проверьте копию SQLite. На сервере подключитесь проверенным операторским SSH-ключом, обновите код в `/root/life-budget`. Окружение хранится в `/etc/life-budget.env` с правами `0600`. Используйте [шаблон](../deploy/.env.example) при создании.
-3. В корне checkout экспортируйте `BUDGET_RELEASE` с SHA коммита. Проверьте конфигурацию командой `docker compose -f deploy/compose.yaml config --quiet`, затем `docker compose -f deploy/compose.yaml up -d --build --wait --wait-timeout 90`.
-4. Сверьте SHA через [healthz](https://budget.135-106-167-202.sslip.io/healthz). Проверьте вход, запись без сети и появление покупки на втором устройстве после подключения. После проверки поставьте тег версии.
+Пуш в `main` запускает [GitHub Actions](../.github/workflows/verify.yml). После `npm run verify` GitHub передаёт серверу SHA. Запуск из интерфейса Actions доступен для текущего `main`.
+
+На VPS `/usr/local/sbin/life-budget-release` — установленная копия [скрипта выпуска](../deploy/release.sh). Ключ Actions ограничен командой `deploy <SHA>`. У checkout `/root/life-budget` свой ключ для чтения GitHub. Закрытые ключи, проверенные host keys и данные пользователей хранятся вне Git, а значения `DEPLOY_SSH_KEY` и `DEPLOY_KNOWN_HOSTS` передаются Actions через Secrets. Файл окружения приложения остаётся в `/etc/life-budget.env` с правами `0600`. Для новой установки используйте [шаблон](../deploy/.env.example).
+
+Скрипт сверяет SHA с GitHub `main`, создаёт и проверяет резервную копию, обновляет checkout и только сервис `life-budget`. Сверка [healthz](https://budget.135-106-167-202.sslip.io/healthz) подтверждает развёрнутую ревизию. При сбое автоматически откатывается образ с совместимой схемой. Оператор обновляет установленную копию скрипта командой `install -m 0755 deploy/release.sh /usr/local/sbin/life-budget-release`. Для ручного выпуска он запускает этот файл с SHA из GitHub `main`.
 
 Первый выпуск требует блока [Caddyfile.budget](../deploy/Caddyfile.budget) в действующем Caddyfile. Сохраните копию исходного файла, проверьте итоговый файл через `caddy validate`, примените через `caddy reload`. Файл смонтирован как bind mount отдельного файла, поэтому обновляйте содержимое с сохранением inode. После reload проверьте HTTPS для «Расходов», Notes и Vocabulary. При следующих выпусках маршрут Caddy трогать не нужно.
 
