@@ -1,4 +1,5 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { CalendarDays } from "lucide-react";
+import { useRef, useState } from "react";
 import type { FormEvent, RefObject } from "react";
 import {
   formatMoney,
@@ -11,9 +12,15 @@ import {
 import type { Expense, Snapshot } from "../../../shared/model.ts";
 import { EditConflict, JournalError } from "../../data/journal.ts";
 import type { Draft } from "../../data/journal.ts";
-import { Categories } from "../categories/Categories.tsx";
+import { CategoryPicker } from "../categories/Categories.tsx";
 import { BudgetRemaining } from "../budgets/Budgets.tsx";
 import { Dialog } from "../../app/Dialog.tsx";
+
+const dateDisplay = new Intl.DateTimeFormat("ru-RU", {
+  day: "numeric",
+  month: "long",
+  timeZone: "UTC",
+});
 
 export type EditIntent = { mode: "save" | "delete"; expense?: Expense };
 
@@ -28,7 +35,6 @@ export function ExpenseForm({
   onSave,
   onDelete,
   onCancel,
-  onCategory,
 }: {
   draft: Draft;
   snapshot: Snapshot;
@@ -40,7 +46,6 @@ export function ExpenseForm({
   onSave: (expense: Expense, original?: Expense) => Promise<void>;
   onDelete: (expense: Expense) => Promise<void>;
   onCancel: () => void;
-  onCategory: Parameters<typeof Categories>[0]["onChange"];
 }) {
   const [separate, setSeparate] = useState(large);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -58,15 +63,15 @@ export function ExpenseForm({
   const now = new Date();
   const today = journalDate(0, now);
   const dateMonth = (dateSchema.safeParse(draft.date).success ? draft.date : today).slice(0, 7);
-  const currentDraft = useRef(draft);
-  useLayoutEffect(() => {
-    currentDraft.current = draft;
-  }, [draft]);
+  const selected =
+    !original && draft.categoryId && snapshot.categories[draft.categoryId]?.archived
+      ? null
+      : draft.categoryId;
+  const validDate = dateSchema.safeParse(draft.date);
 
-  function select(id: string | null, focusAmount = true) {
-    const current = currentDraft.current;
-    onDraft({ ...current, categoryId: id });
-    if (focusAmount && !current.amount) amountRef.current?.focus();
+  function pickDate(date: string) {
+    setErrors({ ...errors, date: undefined });
+    onDraft({ ...draft, date });
   }
 
   async function save(event?: FormEvent, baseline?: Expense, restore = false) {
@@ -100,7 +105,7 @@ export function ExpenseForm({
           title: title.data,
           amountKopecks: amount,
           spentOn: date.data,
-          categoryId: draft.categoryId,
+          categoryId: selected,
           ...(separate ? { large: true as const } : {}),
           createdAt: original?.createdAt ?? new Date().toISOString(),
         },
@@ -154,112 +159,139 @@ export function ExpenseForm({
           </button>
         )}
       </div>
-      <form
-        className="card entry stack"
-        onSubmit={(event) => void save(event, original)}
-        noValidate
-      >
-        <label className="field">
-          Что купили
-          <input
-            ref={titleRef}
-            value={draft.title}
-            maxLength={200}
-            placeholder="Например, кофе"
-            aria-invalid={!!errors.title}
-            aria-describedby={errors.title ? "title-error" : undefined}
-            onChange={(event) => {
-              setErrors({ ...errors, title: undefined });
-              onDraft({ ...draft, title: event.target.value });
-            }}
-          />
-          {errors.title && (
-            <span className="error" id="title-error">
-              {errors.title}
-            </span>
-          )}
-        </label>
-        <Categories
-          categories={snapshot.categories}
-          selected={draft.categoryId}
-          onSelect={select}
-          onChange={onCategory}
-        />
-        <label className="field">
-          Сумма, ₽
-          <input
-            ref={amountRef}
-            className="amount-input"
-            inputMode="decimal"
-            maxLength={32}
-            placeholder="0,00"
-            value={draft.amount}
-            aria-invalid={!!errors.amount}
-            aria-describedby={errors.amount ? "amount-error" : undefined}
-            onChange={(event) => {
-              setErrors({ ...errors, amount: undefined });
-              onDraft({ ...draft, amount: event.target.value });
-            }}
-          />
-          {errors.amount && (
-            <span className="error" id="amount-error">
-              {errors.amount}
-            </span>
-          )}
-        </label>
-        <fieldset className="date-field">
-          <legend>Дата покупки</legend>
-          <input
-            ref={dateRef}
-            type="date"
-            aria-label="Дата покупки"
-            aria-invalid={!!errors.date}
-            aria-describedby={errors.date ? "date-error" : undefined}
-            max={today}
-            value={draft.date}
-            onChange={(event) => {
-              setErrors({ ...errors, date: undefined });
-              onDraft({ ...draft, date: event.target.value });
-            }}
-          />
-          <div className="date-shortcuts">
-            {["Сегодня", "Вчера", "Позавчера"].map((label, daysAgo) => {
-              const date = journalDate(daysAgo, now);
-              return (
-                <button
-                  type="button"
-                  className="chip"
-                  key={label}
-                  aria-pressed={draft.date === date}
-                  onClick={() => {
-                    setErrors({ ...errors, date: undefined });
-                    onDraft({ ...draft, date });
+      <div className="expense-layout">
+        <form
+          className="card entry expense-entry"
+          onSubmit={(event) => void save(event, original)}
+          noValidate
+        >
+          <div className="expense-fields">
+            <label className="field expense-name">
+              Что купили
+              <input
+                ref={titleRef}
+                value={draft.title}
+                maxLength={200}
+                autoComplete="off"
+                enterKeyHint="next"
+                aria-invalid={!!errors.title}
+                aria-describedby={errors.title ? "title-error" : undefined}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" && !event.nativeEvent.isComposing && !draft.amount) {
+                    event.preventDefault();
+                    amountRef.current?.focus();
+                  }
+                }}
+                onChange={(event) => {
+                  setErrors({ ...errors, title: undefined });
+                  onDraft({ ...draft, title: event.target.value });
+                }}
+              />
+              {errors.title && (
+                <span className="error" id="title-error">
+                  {errors.title}
+                </span>
+              )}
+            </label>
+            <label className="field expense-amount">
+              Сумма<span className="visually-hidden">, ₽</span>
+              <span className="money-field">
+                <input
+                  ref={amountRef}
+                  inputMode="decimal"
+                  maxLength={32}
+                  value={draft.amount}
+                  aria-invalid={!!errors.amount}
+                  aria-describedby={errors.amount ? "amount-error" : undefined}
+                  onChange={(event) => {
+                    setErrors({ ...errors, amount: undefined });
+                    onDraft({ ...draft, amount: event.target.value });
                   }}
-                >
-                  {label}
-                </button>
-              );
-            })}
+                />
+                <span aria-hidden="true">₽</span>
+              </span>
+              {errors.amount && (
+                <span className="error" id="amount-error">
+                  {errors.amount}
+                </span>
+              )}
+            </label>
+            <fieldset className="date-field">
+              <legend>Дата покупки</legend>
+              <div className="date-line">
+                <label className="date-display">
+                  <span aria-hidden="true">
+                    {validDate.success
+                      ? dateDisplay.format(new Date(validDate.data + "T12:00:00Z"))
+                      : "Выбрать"}
+                  </span>
+                  <CalendarDays size={16} aria-hidden="true" />
+                  <input
+                    ref={dateRef}
+                    type="date"
+                    aria-label="Дата покупки"
+                    aria-invalid={!!errors.date}
+                    aria-describedby={errors.date ? "date-error" : undefined}
+                    max={today}
+                    value={draft.date}
+                    onChange={(event) => pickDate(event.target.value)}
+                  />
+                </label>
+                <div className="date-shortcuts" aria-label="Быстрый выбор даты">
+                  {["Сегодня", "Вчера", "Позавчера"].map((label, daysAgo) => {
+                    const date = journalDate(daysAgo, now);
+                    return (
+                      <button
+                        type="button"
+                        key={label}
+                        aria-pressed={draft.date === date}
+                        onClick={() => pickDate(date)}
+                      >
+                        {label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+              {errors.date && (
+                <span className="error" id="date-error">
+                  {errors.date}
+                </span>
+              )}
+            </fieldset>
           </div>
-          {errors.date && (
-            <span className="error" id="date-error">
-              {errors.date}
-            </span>
+          <CategoryPicker
+            categories={snapshot.categories}
+            selected={selected}
+            keepArchived={!!original}
+            onSelect={(id) => {
+              onDraft({ ...draft, categoryId: id });
+              if (!draft.amount) amountRef.current?.focus();
+            }}
+          />
+          {original && (
+            <label className="purchase-kind">
+              <input
+                type="checkbox"
+                checked={separate}
+                onChange={(event) => setSeparate(event.target.checked)}
+              />
+              Крупная трата
+            </label>
           )}
-        </fieldset>
-        {original && (
-          <label className="purchase-kind">
-            <input
-              type="checkbox"
-              checked={separate}
-              onChange={(event) => setSeparate(event.target.checked)}
-            />
-            Крупная трата
-          </label>
-        )}
-        {separate ? (
-          <p className="muted purchase-kind-note">Вне месячных лимитов</p>
-        ) : (
+          {separate && <p className="muted purchase-kind-note">Вне месячных лимитов</p>}
+          <div className="entry-actions">
+            <button className="primary save" disabled={busy} type="submit">
+              Сохранить трату
+            </button>
+            {errors.storage && (
+              <p className="error" role="alert">
+                {errors.storage}
+              </p>
+            )}
+          </div>
+        </form>
+        {!separate && (
           <BudgetRemaining
             snapshot={snapshot}
             month={dateMonth}
@@ -268,15 +300,7 @@ export function ExpenseForm({
             onBudget={() => onBudget(dateMonth)}
           />
         )}
-        <button className="primary save" disabled={busy} type="submit">
-          Сохранить
-        </button>
-        {errors.storage && (
-          <p className="error" role="alert">
-            {errors.storage}
-          </p>
-        )}
-      </form>
+      </div>
       {original && (
         <button
           type="button"

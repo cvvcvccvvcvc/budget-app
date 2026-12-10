@@ -48,22 +48,34 @@ export function BudgetRemaining({
 
   return (
     <section className="budget-remaining" aria-label="Остаток бюджета">
-      <div className="line">
-        <strong>Остаток бюджета · {monthLabel(month)}</strong>
-        <button type="button" className="plain budget-link" onClick={onBudget}>
-          {limits.length ? "Бюджет" : "Задать лимит"}
-        </button>
+      <div className="balance-heading">
+        <h2>
+          {limits.length ? (
+            <button type="button" onClick={onBudget}>
+              Остаток бюджета
+            </button>
+          ) : (
+            "Остаток бюджета"
+          )}
+        </h2>
+        <span>{monthLabel(month)}</span>
       </div>
+      {!limits.length && (
+        <button type="button" className="plain budget-link" onClick={onBudget}>
+          Задать лимит
+        </button>
+      )}
       {!!limits.length && (
         <ul>
           {limits.map(({ budget, amount: limit }) => (
             <li key={budget.id}>
-              <div className="line">
-                <span>
-                  <CategoryDot hue={budget.hue} /> {budget.name}
-                </span>
-                <Remaining value={limit - spent} />
-              </div>
+              <span className="balance-label">
+                <CategoryDot hue={budget.hue} /> {budget.name}
+              </span>
+              <span className={spent > limit ? "balance-value budget-exceeded" : "balance-value"}>
+                <b>{formatMoney(spent > limit ? spent - limit : limit - spent)}</b>
+                <small>{spent > limit ? "перерасход" : "осталось"}</small>
+              </span>
               {projected !== spent && (
                 <small className={projected > limit ? "budget-exceeded" : undefined}>
                   {projected > limit && projected > spent && budget.kind === "hard" ? (

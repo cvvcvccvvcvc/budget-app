@@ -1,16 +1,24 @@
+import { Check, Pencil, Plus } from "lucide-react";
 import { useRef, useState } from "react";
-import type { KeyboardEvent } from "react";
+import type { FormEvent } from "react";
 import { categoryNameSchema } from "../../../shared/model.ts";
 import type { Category } from "../../../shared/model.ts";
 
-const palette = [148, 32, 211, 340, 266, 49, 178, 8];
+const palette = [
+  { hue: 225, color: "#4b66c7", label: "Синий" },
+  { hue: 23, color: "#b86c38", label: "Терракотовый" },
+  { hue: 266, color: "#8260af", label: "Лиловый" },
+  { hue: 347, color: "#bc596f", label: "Коралловый" },
+  { hue: 40, color: "#9e7a39", label: "Охра" },
+  { hue: 218, color: "#6f798c", label: "Серый" },
+];
 
 export function categoryHue(category: Category) {
-  return category.hue ?? palette[parseInt(category.id.slice(-4), 16) % palette.length];
+  return category.hue ?? palette[parseInt(category.id.slice(-4), 16) % palette.length].hue;
 }
 
 export function hueColor(hue: number) {
-  return `hsl(${hue} 40% 42%)`;
+  return palette.find((item) => item.hue === hue)?.color ?? `hsl(${hue} 40% 42%)`;
 }
 
 export function CategoryDot({ hue }: { hue: number }) {
@@ -29,29 +37,85 @@ export function Palette({
   label?: string;
 }) {
   return (
-    <label className="category-palette">
-      <CategoryDot hue={hue} />
-      <input
-        type="range"
-        min="0"
-        max="359"
-        aria-label={label}
-        value={hue}
-        onChange={(event) => onHue(event.target.valueAsNumber)}
-      />
-    </label>
+    <div className="category-palette">
+      <div className="palette-swatches" role="group" aria-label="Палитра">
+        {palette.map((color) => (
+          <button
+            type="button"
+            className="swatch-button"
+            aria-label={color.label}
+            key={color.hue}
+            aria-pressed={hue === color.hue}
+            onClick={() => onHue(color.hue)}
+          >
+            <CategoryDot hue={color.hue} />
+          </button>
+        ))}
+      </div>
+      <details className="palette-detail">
+        <summary>Точный оттенок</summary>
+        <input
+          type="range"
+          min="0"
+          max="359"
+          aria-label={label}
+          value={hue}
+          onChange={(event) => onHue(event.target.valueAsNumber)}
+        />
+      </details>
+    </div>
   );
 }
 
-export function Categories({
+function sortCategories(categories: Record<string, Category>) {
+  return Object.values(categories).sort((a, b) => a.name.localeCompare(b.name, "ru"));
+}
+
+export function CategoryPicker({
   categories,
   selected,
+  keepArchived,
   onSelect,
-  onChange,
 }: {
   categories: Record<string, Category>;
   selected: string | null;
-  onSelect: (id: string | null, focusAmount?: boolean) => void;
+  keepArchived: boolean;
+  onSelect: (id: string | null) => void;
+}) {
+  const available = sortCategories(categories).filter(
+    (category) => !category.archived || (keepArchived && category.id === selected),
+  );
+  return (
+    <fieldset className="category-field">
+      <legend>Категория</legend>
+      {available.length ? (
+        <div className="category-choices">
+          {available.map((category) => (
+            <button
+              type="button"
+              className="category-choice"
+              key={category.id}
+              aria-pressed={category.id === selected}
+              onClick={() => onSelect(category.id === selected ? null : category.id)}
+            >
+              <CategoryDot hue={categoryHue(category)} />
+              <span>{category.name}</span>
+              {category.id === selected && <Check size={14} aria-hidden="true" />}
+            </button>
+          ))}
+        </div>
+      ) : (
+        <p className="muted category-empty">Пока нет категорий</p>
+      )}
+    </fieldset>
+  );
+}
+
+export function CategoryManager({
+  categories,
+  onChange,
+}: {
+  categories: Record<string, Category>;
   onChange: (category: Category, previous?: Category) => Promise<void>;
 }) {
   const [name, setName] = useState("");
@@ -61,11 +125,10 @@ export function Categories({
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const locked = useRef(false);
-  const newNameRef = useRef<HTMLInputElement>(null);
-  const sorted = Object.values(categories).sort((a, b) => a.name.localeCompare(b.name, "ru"));
-  const active = sorted.filter((category) => !category.archived || category.id === selected);
-  const archived = sorted.filter((category) => category.archived && category.id !== selected);
-  const nextHue = hue ?? palette[sorted.length % palette.length];
+  const sorted = sortCategories(categories);
+  const active = sorted.filter((category) => !category.archived);
+  const archived = sorted.filter((category) => category.archived);
+  const newHue = hue ?? palette[sorted.length % palette.length].hue;
 
   async function commit(category: Category, previous?: Category) {
     if (locked.current) return false;
@@ -80,8 +143,8 @@ export function Categories({
     try {
       await onChange({ ...category, name: valid.data }, previous);
       return true;
-    } catch {
-      setError("Не удалось сохранить категорию. Попробуйте ещё раз.");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Не удалось сохранить категорию");
       return false;
     } finally {
       locked.current = false;
@@ -89,55 +152,65 @@ export function Categories({
     }
   }
 
-  async function add() {
-    if (!name.trim()) return;
-    const category = { id: crypto.randomUUID(), name, archived: false, hue: nextHue };
-    if (!(await commit(category))) return;
-    onSelect(category.id, false);
+  async function add(event: FormEvent) {
+    event.preventDefault();
+    if (!(await commit({ id: crypto.randomUUID(), name, archived: false, hue: newHue }))) return;
     setName("");
     setHue(undefined);
     setShowPalette(false);
-    newNameRef.current?.focus();
   }
 
   async function edit(category: Category, previous: Category) {
-    if (!(await commit(category, previous))) return;
-    if (category.archived && selected === category.id) onSelect(null, false);
-    setEditor(undefined);
-  }
-
-  function onEnter(event: KeyboardEvent<HTMLInputElement>, action: () => void) {
-    if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
-    event.preventDefault();
-    action();
+    if (await commit(category, previous)) setEditor(undefined);
   }
 
   return (
-    <fieldset className="category-field">
-      <legend>Категория</legend>
-      {!!active.length && (
+    <section className="category-manager" aria-labelledby="categories-title">
+      <h1 id="categories-title">Категории</h1>
+      <div className="card entry">
+        <form className="category-add" onSubmit={(event) => void add(event)}>
+          <div className="category-row">
+            <button
+              type="button"
+              className="swatch-button"
+              aria-label="Цвет новой категории"
+              aria-expanded={showPalette}
+              onClick={() => setShowPalette(!showPalette)}
+            >
+              <CategoryDot hue={newHue} />
+            </button>
+            <input
+              aria-label="Новая категория"
+              placeholder="Новая категория"
+              maxLength={80}
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+            />
+            <button
+              type="submit"
+              className="swatch-button category-confirm"
+              aria-label="Добавить категорию"
+              disabled={busy}
+            >
+              <Plus size={19} aria-hidden="true" />
+            </button>
+          </div>
+          {showPalette && <Palette hue={newHue} onHue={setHue} />}
+        </form>
         <ul className="category-list">
           {active.map((category) => (
             <li key={category.id}>
-              <div className="category-row">
-                <button
-                  type="button"
-                  className="category-choice"
-                  aria-pressed={selected === category.id}
-                  onClick={() => onSelect(selected === category.id ? null : category.id)}
-                >
-                  {category.name}
-                  {category.archived ? " · архив" : ""}
-                </button>
+              <div className="category-row directory-row">
+                <span>
+                  <CategoryDot hue={categoryHue(category)} /> {category.name}
+                </span>
                 <button
                   type="button"
                   className="swatch-button"
                   aria-label={`Настроить категорию «${category.name}»`}
-                  title="Цвет и название"
                   aria-expanded={editor?.original.id === category.id}
                   onClick={() => {
                     setError("");
-                    setShowPalette(false);
                     setEditor(
                       editor?.original.id === category.id
                         ? undefined
@@ -145,18 +218,21 @@ export function Categories({
                     );
                   }}
                 >
-                  <CategoryDot hue={categoryHue(category)} />
+                  <Pencil size={16} aria-hidden="true" />
                 </button>
               </div>
               {editor?.original.id === category.id && (
-                <div className="category-editor">
+                <form
+                  className="category-editor"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    void edit(editor.draft, editor.original);
+                  }}
+                >
                   <input
                     aria-label="Название категории"
                     maxLength={80}
                     value={editor.draft.name}
-                    onKeyDown={(event) =>
-                      onEnter(event, () => void edit(editor.draft, editor.original))
-                    }
                     onChange={(event) =>
                       setEditor({ ...editor, draft: { ...editor.draft, name: event.target.value } })
                     }
@@ -172,11 +248,9 @@ export function Categories({
                       type="button"
                       className="plain"
                       disabled={busy}
-                      onClick={() =>
-                        void edit({ ...category, archived: !category.archived }, editor.original)
-                      }
+                      onClick={() => void edit({ ...category, archived: true }, editor.original)}
                     >
-                      {category.archived ? "Вернуть" : "В архив"}
+                      В архив
                     </button>
                     <button
                       type="button"
@@ -188,91 +262,45 @@ export function Categories({
                     >
                       Отмена
                     </button>
-                    <button
-                      type="button"
-                      className="plain category-confirm"
-                      disabled={busy}
-                      onClick={() => void edit(editor.draft, editor.original)}
-                    >
+                    <button type="submit" className="primary" disabled={busy}>
                       Готово
                     </button>
                   </div>
-                </div>
+                </form>
               )}
             </li>
           ))}
         </ul>
-      )}
-      <div className="category-row category-new">
-        <button
-          type="button"
-          className="swatch-button"
-          aria-label="Цвет новой категории"
-          aria-expanded={showPalette}
-          onClick={() => {
-            setEditor(undefined);
-            setError("");
-            setShowPalette(!showPalette);
-          }}
-        >
-          <CategoryDot hue={nextHue} />
-        </button>
-        <input
-          ref={newNameRef}
-          className="category-name"
-          placeholder="Новая категория"
-          aria-label="Новая категория"
-          maxLength={80}
-          value={name}
-          readOnly={busy}
-          enterKeyHint="done"
-          onKeyDown={(event) => onEnter(event, () => void add())}
-          onChange={(event) => {
-            setName(event.target.value);
-            setError("");
-          }}
-        />
-        {name.trim() && (
-          <button
-            type="button"
-            className="swatch-button category-confirm"
-            aria-label="Добавить категорию"
-            title="Добавить категорию"
-            disabled={busy}
-            onClick={() => void add()}
-          >
-            +
-          </button>
-        )}
-      </div>
-      {showPalette && <Palette hue={nextHue} onHue={setHue} />}
-      {!!archived.length && (
         <details className="category-archive">
           <summary>Архив</summary>
-          <ul className="category-list">
-            {archived.map((category) => (
-              <li className="category-row" key={category.id}>
-                <span>
-                  <CategoryDot hue={categoryHue(category)} /> {category.name}
-                </span>
-                <button
-                  type="button"
-                  className="plain"
-                  disabled={busy}
-                  onClick={() => void edit({ ...category, archived: false }, category)}
-                >
-                  Вернуть
-                </button>
-              </li>
-            ))}
-          </ul>
+          {archived.length ? (
+            <ul className="category-list">
+              {archived.map((category) => (
+                <li className="category-row directory-row" key={category.id}>
+                  <span>
+                    <CategoryDot hue={categoryHue(category)} /> {category.name}
+                  </span>
+                  <button
+                    type="button"
+                    className="plain"
+                    disabled={busy}
+                    onClick={() => void edit({ ...category, archived: false }, category)}
+                  >
+                    Вернуть
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="muted category-empty">Архив пуст.</p>
+          )}
         </details>
-      )}
-      {error && (
-        <p className="error" role="alert">
-          {error}
-        </p>
-      )}
-    </fieldset>
+        {error && (
+          <p className="error" role="alert">
+            {error}
+          </p>
+        )}
+      </div>
+    </section>
   );
 }

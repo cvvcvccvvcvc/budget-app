@@ -1,10 +1,20 @@
+import {
+  ChartNoAxesColumn,
+  CloudCheck,
+  CloudOff,
+  Ellipsis,
+  Layers2,
+  SquarePen,
+  Tags,
+  Wallet,
+} from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { flushSync } from "react-dom";
 import { formatMoney, journalDate, moneyInput } from "../../shared/model.ts";
 import type { Budget, Category, Expense } from "../../shared/model.ts";
 import { Budgets } from "../features/budgets/Budgets.tsx";
-import { CategoryDot, categoryHue } from "../features/categories/Categories.tsx";
+import { CategoryDot, categoryHue, CategoryManager } from "../features/categories/Categories.tsx";
 import {
   blankDraft,
   deleteExpense,
@@ -150,7 +160,7 @@ function Brand() {
   );
 }
 
-type Page = "record" | "overview" | "budget" | "large";
+type Page = "record" | "overview" | "budget" | "large" | "categories";
 type OpenedDrafts = Awaited<ReturnType<typeof openDrafts>>;
 type Drafts = { record: Draft; large: Draft };
 
@@ -171,6 +181,7 @@ export function App() {
   const [accountBusy, setAccountBusy] = useState(false);
   const [discard, setDiscard] = useState(false);
   const titleRef = useRef<HTMLInputElement>(null);
+  const mobileMenu = useRef<HTMLDetailsElement>(null);
   const slots = useRef<OpenedDrafts | null>(null);
   const loadingDraft = useRef<Promise<void> | null>(null);
   const sync = useRef<ReturnType<typeof createSync> | null>(null);
@@ -269,6 +280,7 @@ export function App() {
   }, [notice]);
 
   function navigate(next: Page) {
+    mobileMenu.current?.removeAttribute("open");
     setEditing(undefined);
     setAddingLarge(false);
     setPage(next);
@@ -386,6 +398,13 @@ export function App() {
     }
   }
 
+  function openAccount() {
+    mobileMenu.current?.removeAttribute("open");
+    setDiscard(false);
+    setAccountError("");
+    setAccount(true);
+  }
+
   const statusLabel =
     journal?.reconcile || journal?.conflicts.length
       ? "Выбрать версию"
@@ -420,9 +439,7 @@ export function App() {
             aria-current={page === "record" ? "page" : undefined}
             onClick={record}
           >
-            <span className="nav-icon record-icon" aria-hidden="true">
-              +
-            </span>
+            <SquarePen aria-hidden="true" />
             Записать
           </button>
           <button
@@ -430,7 +447,7 @@ export function App() {
             aria-current={page === "overview" ? "page" : undefined}
             onClick={() => navigate("overview")}
           >
-            <span className="nav-icon overview-icon" aria-hidden="true" />
+            <ChartNoAxesColumn aria-hidden="true" />
             Обзор
           </button>
           <button
@@ -438,22 +455,30 @@ export function App() {
             aria-current={page === "budget" ? "page" : undefined}
             onClick={() => navigate("budget")}
           >
-            <span className="nav-icon budget-icon" aria-hidden="true">
-              ₽
-            </span>
+            <Wallet aria-hidden="true" />
             Бюджет
           </button>
           <button
             type="button"
+            aria-label="Крупные траты"
             aria-current={page === "large" ? "page" : undefined}
             onClick={() => navigate("large")}
           >
-            <span className="nav-icon large-icon" aria-hidden="true">
-              ◇
-            </span>
-            Крупные траты
+            <Layers2 aria-hidden="true" />
+            <span className="large-nav-label">Крупные траты</span>
+            <span className="large-nav-short">Крупные</span>
           </button>
         </nav>
+        <div className="sidebar-secondary">
+          <button
+            type="button"
+            aria-current={page === "categories" ? "page" : undefined}
+            onClick={() => navigate("categories")}
+          >
+            <Tags aria-hidden="true" />
+            Категории
+          </button>
+        </div>
       </aside>
 
       <div className="workspace">
@@ -461,18 +486,38 @@ export function App() {
           <div className="mobile-brand">
             <Brand />
           </div>
-          <button
-            type="button"
-            className="status"
-            onClick={() => {
-              setDiscard(false);
-              setAccountError("");
-              setAccount(true);
-            }}
-          >
-            <span className={statusLabel === "Синхронизировано" ? "dot online" : "dot"} />
+          <button type="button" className="status" onClick={openAccount}>
+            {statusLabel === "Синхронизировано" ? (
+              <CloudCheck aria-hidden="true" />
+            ) : (
+              <CloudOff aria-hidden="true" />
+            )}
             {statusLabel}
           </button>
+          <details
+            className="mobile-menu"
+            ref={mobileMenu}
+            onKeyDown={(event) => {
+              if (event.key === "Escape") {
+                mobileMenu.current?.removeAttribute("open");
+                mobileMenu.current?.querySelector("summary")?.focus();
+              }
+            }}
+          >
+            <summary aria-label="Меню">
+              <Ellipsis size={19} aria-hidden="true" />
+            </summary>
+            <div className="mobile-menu-items">
+              <button type="button" onClick={() => navigate("categories")}>
+                <Tags aria-hidden="true" />
+                Категории
+              </button>
+              <button type="button" onClick={openAccount}>
+                <CloudCheck aria-hidden="true" />
+                {statusLabel}
+              </button>
+            </div>
+          </details>
         </header>
         <main className="content">
           {storageError && (
@@ -505,12 +550,13 @@ export function App() {
               onDraft={updateDraft}
               onSave={save}
               onDelete={remove}
-              onCategory={categoryChange}
               onCancel={() => {
                 setEditing(undefined);
                 setAddingLarge(false);
               }}
             />
+          ) : page === "categories" ? (
+            <CategoryManager categories={journal.working.categories} onChange={categoryChange} />
           ) : page === "budget" ? (
             <Budgets
               snapshot={journal.working}
