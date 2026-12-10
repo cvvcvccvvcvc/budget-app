@@ -171,6 +171,7 @@ export async function makeApp(config: Config) {
       "index.html",
       "sw.js",
       "manifest.webmanifest",
+      "apple-touch-icon.png",
       "icon-192.png",
       "icon-512.png",
       ...assets,

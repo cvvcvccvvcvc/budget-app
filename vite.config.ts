@@ -14,7 +14,12 @@ export default defineConfig({
         handler(_, bundle) {
           if (!bundle["index.html"]) throw new Error("Missing offline entry point");
           const entries = Object.entries(bundle);
-          const fixed = ["/manifest.webmanifest", "/icon-192.png", "/icon-512.png"];
+          const fixed = [
+            "/manifest.webmanifest",
+            "/apple-touch-icon.png",
+            "/icon-192.png",
+            "/icon-512.png",
+          ];
           const files = [...entries.map(([name]) => "/" + name), ...fixed];
           const hash = createHash("sha256");
           for (const [name, entry] of entries) {
