@@ -1,0 +1,168 @@
+import { z } from "zod";
+
+export const idSchema = z.uuid();
+export const titleSchema = z.string().trim().min(1).max(200);
+export const categoryNameSchema = z.string().trim().min(1).max(80);
+export const dateSchema = z.iso.date();
+
+export const expenseSchema = z.strictObject({
+  id: idSchema,
+  title: titleSchema,
+  amountKopecks: z.number().int().positive(),
+  spentOn: dateSchema,
+  categoryId: idSchema.nullable(),
+  createdAt: z.iso.datetime(),
+});
+
+export const categorySchema = z.strictObject({
+  id: idSchema,
+  name: categoryNameSchema,
+  archived: z.boolean(),
+});
+
+export const snapshotSchema = z
+  .strictObject({
+    schemaVersion: z.literal(1),
+    expenses: z.record(idSchema, expenseSchema),
+    categories: z.record(idSchema, categorySchema),
+  })
+  .refine(
+    ({ expenses, categories }) =>
+      Object.entries(expenses).every(
+        ([id, expense]) =>
+          id === expense.id &&
+          (expense.categoryId === null || Object.hasOwn(categories, expense.categoryId)),
+      ) && Object.entries(categories).every(([id, category]) => id === category.id),
+    "Неверная ссылка или идентификатор",
+  );
+
+const revisionSchema = z.number().int().nonnegative();
+export const headSchema = z.strictObject({
+  generation: idSchema,
+  revision: revisionSchema,
+  snapshot: snapshotSchema,
+});
+export const pushSchema = z.strictObject({
+  generation: idSchema,
+  baseRevision: revisionSchema,
+  requestId: idSchema,
+  snapshot: snapshotSchema,
+});
+
+export type Expense = z.infer<typeof expenseSchema>;
+export type Category = z.infer<typeof categorySchema>;
+export type Snapshot = z.infer<typeof snapshotSchema>;
+export type Head = z.infer<typeof headSchema>;
+export type Push = z.infer<typeof pushSchema>;
+
+export const emptySnapshot = (): Snapshot => ({ schemaVersion: 1, expenses: {}, categories: {} });
+
+export function parseMoney(input: string): number | undefined {
+  const match = input.trim().match(/^(\d+)(?:[,.](\d{1,2}))?$/u);
+  if (!match) return;
+  const rubles = match[1].replace(/^0+(?=\d)/u, "");
+  if (rubles.length > 14) return;
+  const kopecks = Number(rubles) * 100 + Number((match[2] ?? "").padEnd(2, "0"));
+  if (kopecks > 0 && Number.isSafeInteger(kopecks)) return kopecks;
+}
+
+const rubles = new Intl.NumberFormat("ru-RU");
+
+export function moneyInput(amount: number | bigint) {
+  const kopecks = BigInt(amount);
+  const fraction = kopecks % 100n;
+  return String(kopecks / 100n) + (fraction ? `,${String(fraction).padStart(2, "0")}` : "");
+}
+
+export function formatMoney(amount: number | bigint) {
+  const [whole, fraction] = moneyInput(amount).split(",");
+  return rubles.format(BigInt(whole)) + (fraction ? `,${fraction}` : "") + "\u00a0₽";
+}
+
+export function localDate(date = new Date()) {
+  const year = String(date.getFullYear()).padStart(4, "0");
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+export function sameExpense(a?: Expense, b?: Expense) {
+  return (
+    a === b ||
+    (!!a &&
+      !!b &&
+      a.id === b.id &&
+      a.title === b.title &&
+      a.amountKopecks === b.amountKopecks &&
+      a.spentOn === b.spentOn &&
+      a.categoryId === b.categoryId &&
+      a.createdAt === b.createdAt)
+  );
+}
+
+export function sameCategory(a?: Category, b?: Category) {
+  return a === b || (!!a && !!b && a.id === b.id && a.name === b.name && a.archived === b.archived);
+}
+
+function sameCollection<T>(
+  a: Record<string, T>,
+  b: Record<string, T>,
+  equals: (a?: T, b?: T) => boolean,
+) {
+  const ids = Object.keys(a);
+  return ids.length === Object.keys(b).length && ids.every((id) => equals(a[id], b[id]));
+}
+
+export function sameSnapshot(a: Snapshot, b: Snapshot) {
+  return (
+    sameCollection(a.expenses, b.expenses, sameExpense) &&
+    sameCollection(a.categories, b.categories, sameCategory)
+  );
+}
+
+export function recentCategories(snapshot: Snapshot) {
+  const seen = new Set<string>();
+  const result: Category[] = [];
+  const expenses = Object.values(snapshot.expenses).sort(
+    (a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id),
+  );
+  for (const { categoryId } of expenses) {
+    if (!categoryId || seen.has(categoryId)) continue;
+    const category = snapshot.categories[categoryId];
+    if (!category || category.archived) continue;
+    seen.add(categoryId);
+    result.push(category);
+    if (result.length === 3) break;
+  }
+  return result;
+}
+
+export function summarize(snapshot: Snapshot, month: string) {
+  const days = new Map<string, Expense[]>();
+  const totals = new Map<string | null, bigint>();
+  let total = 0n;
+  const expenses = Object.values(snapshot.expenses)
+    .filter((expense) => expense.spentOn.slice(0, 7) === month)
+    .sort(
+      (a, b) =>
+        b.spentOn.localeCompare(a.spentOn) ||
+        b.createdAt.localeCompare(a.createdAt) ||
+        b.id.localeCompare(a.id),
+    );
+  for (const expense of expenses) {
+    const day = days.get(expense.spentOn) ?? [];
+    day.push(expense);
+    days.set(expense.spentOn, day);
+    const amount = BigInt(expense.amountKopecks);
+    totals.set(expense.categoryId, (totals.get(expense.categoryId) ?? 0n) + amount);
+    total += amount;
+  }
+  const categories = Array.from(totals, ([id, amount]) => ({
+    id,
+    amount,
+    name: id === null ? "Без категории" : snapshot.categories[id].name,
+  })).sort((a, b) =>
+    a.amount > b.amount ? -1 : a.amount < b.amount ? 1 : a.name.localeCompare(b.name, "ru"),
+  );
+  return { total, categories, days };
+}

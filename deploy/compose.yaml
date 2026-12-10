@@ -1,0 +1,42 @@
+name: life-budget
+services:
+  app:
+    image: life-budget:${BUDGET_RELEASE:?Укажите SHA проверенного коммита}
+    build:
+      context: ..
+    env_file: ${BUDGET_ENV_FILE:-/etc/life-budget.env}
+    environment:
+      HOST: 0.0.0.0
+      PORT: 4173
+      BUDGET_DATABASE: /data/budget.sqlite
+      BUDGET_PROXY: "1"
+      BUDGET_RELEASE: ${BUDGET_RELEASE}
+    restart: unless-stopped
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp
+    volumes:
+      - budget_data:/data
+    networks:
+      proxy:
+        aliases:
+          - budget-app
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:4173/healthz').then(async r=>{if(!r.ok||(await r.json()).status!=='ok')process.exit(1)}).catch(()=>process.exit(1))",
+        ]
+      interval: 10s
+      timeout: 4s
+      retries: 5
+      start_period: 5s
+volumes:
+  budget_data:
+networks:
+  proxy:
+    external: true
+    name: deploy_default

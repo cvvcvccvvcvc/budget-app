@@ -1,0 +1,4 @@
+budget.135-106-167-202.sslip.io {
+  encode zstd gzip
+  reverse_proxy budget-app:4173
+}
