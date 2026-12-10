@@ -15,5 +15,5 @@ cleanup() {
 }
 trap cleanup EXIT
 docker compose exec -T app node scripts/database.ts backup /data/budget.sqlite "$container_copy"
-docker compose cp "app:$container_copy" "$copy/budget.sqlite"
+docker compose exec -T app cat "$container_copy" > "$copy/budget.sqlite"
 restic backup --stdin --stdin-filename budget.sqlite < "$copy/budget.sqlite"
