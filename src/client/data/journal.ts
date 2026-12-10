@@ -2,11 +2,15 @@ import {
   emptySnapshot,
   futureExpenseMessage,
   journalDate,
+  headSchema,
+  sameBudget,
+  snapshotSchema,
   sameCategory,
   sameExpense,
   sameSnapshot,
 } from "../../shared/model.ts";
-import type { Category, Expense, Head, Snapshot } from "../../shared/model.ts";
+import { exceededHardBudget, hardBudgetMessage } from "../../shared/budget.ts";
+import type { Budget, Category, Expense, Head, Snapshot } from "../../shared/model.ts";
 import type { Conflict } from "../../shared/merge.ts";
 
 export interface Draft {
@@ -18,17 +22,18 @@ export interface Draft {
 }
 
 export interface Journal {
-  version: 1;
+  version: 2;
   trusted: boolean;
   working: Snapshot;
   base: Head | null;
+  legacyBase?: true;
   pending: { id: string; body: string } | null;
   reconcile: Head | null;
   conflicts: Conflict[];
 }
 
 const unlocked = () => ({
-  version: 1 as const,
+  version: 2 as const,
   trusted: false,
   working: emptySnapshot(),
   base: null,
@@ -49,8 +54,10 @@ export function blankDraft(): Draft {
 
 function database() {
   return (connection ??= new Promise<IDBDatabase>((resolve, reject) => {
-    const request = indexedDB.open("life-budget", 1);
-    request.onupgradeneeded = () => request.result.createObjectStore(storeName);
+    const request = indexedDB.open("life-budget", 2);
+    request.onupgradeneeded = (event) => {
+      if (event.oldVersion === 0) request.result.createObjectStore(storeName);
+    };
     request.onsuccess = () => {
       request.result.onversionchange = () => {
         request.result.close();
@@ -106,10 +113,26 @@ async function transaction<T>(
 
 function readJournal(value: unknown): Journal {
   if (value === undefined) return unlocked();
-  if (typeof value !== "object" || value === null || !("version" in value) || value.version !== 1) {
-    throw new JournalError("Обновите приложение, чтобы открыть журнал этой версии");
+  if (typeof value === "object" && value !== null && "version" in value) {
+    if (value.version === 2) return value as Journal;
+    if (value.version === 1) {
+      const legacy = value as Omit<Journal, "version" | "working" | "base" | "reconcile"> & {
+        version: 1;
+        working: unknown;
+        base: unknown;
+        reconcile: unknown;
+      };
+      return {
+        ...legacy,
+        version: 2,
+        working: snapshotSchema.parse(legacy.working),
+        base: legacy.base ? headSchema.parse(legacy.base) : null,
+        legacyBase: legacy.base ? true : undefined,
+        reconcile: legacy.reconcile ? headSchema.parse(legacy.reconcile) : null,
+      };
+    }
   }
-  return value as Journal;
+  throw new JournalError("Обновите приложение, чтобы открыть журнал этой версии");
 }
 
 async function journalTransaction<T>(
@@ -273,7 +296,13 @@ export async function writeExpense(expense: Expense, original?: Expense, slot?: 
     if (!original && current) return false;
     if (original && current && !sameExpense(original, current)) throw new EditConflict(current);
     if (original && !current) throw new EditConflict<Expense>();
-    journal.working.expenses[expense.id] = expense;
+    const proposed = {
+      ...journal.working,
+      expenses: { ...journal.working.expenses, [expense.id]: expense },
+    };
+    const limit = exceededHardBudget(proposed, journal.working);
+    if (limit) throw new JournalError(hardBudgetMessage(limit));
+    journal.working = proposed;
     if (slot) store.delete(draftPrefix + slot);
     return true;
   });
@@ -300,6 +329,19 @@ export function writeCategory(category: Category, original?: Category) {
   });
 }
 
+export function writeBudget(budget: Budget | undefined, previous?: Budget) {
+  const id = (budget ?? previous)?.id;
+  if (!id) throw new Error("Missing budget ID");
+  return change((journal) => {
+    requireTrust(journal);
+    if (!sameBudget(previous, journal.working.budgets[id]))
+      throw new EditConflict(journal.working.budgets[id]);
+    if (budget) journal.working.budgets[id] = budget;
+    else delete journal.working.budgets[id];
+    return true;
+  });
+}
+
 export async function wipeLocal(expected: Journal) {
   await change((journal, store) => {
     if (
@@ -312,7 +354,7 @@ export async function wipeLocal(expected: Journal) {
       throw new JournalError("Журнал изменился. Проверьте записи и повторите выход");
     }
     store.clear();
-    Object.assign(journal, unlocked());
+    Object.assign(journal, unlocked(), { legacyBase: undefined });
     return true;
   });
   for (const entry of checkpoints()) updateCheckpoint(checkpointPrefix + entry.slot, null);

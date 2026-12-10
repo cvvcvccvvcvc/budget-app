@@ -6,8 +6,8 @@ import rateLimit from "@fastify/rate-limit";
 import Fastify from "fastify";
 import type { FastifyRequest } from "fastify";
 import { z } from "zod";
-import { categoryColorHeader, pushSchema } from "../shared/model.ts";
-import type { Head } from "../shared/model.ts";
+import { categoryColorHeader, journalVersionHeader, pushSchema } from "../shared/model.ts";
+import type { Head, WireSnapshot } from "../shared/model.ts";
 import { passwordChecker } from "./auth.ts";
 import { digest, openStore } from "./store.ts";
 
@@ -104,15 +104,24 @@ export async function makeApp(config: Config) {
     return reply.clearCookie(cookie, cookieOptions).code(204).send();
   });
 
-  function wireHead(request: FastifyRequest, head: Head): Head {
-    if (request.headers[categoryColorHeader] === "1") return head;
-    const categories = Object.fromEntries(
-      Object.values(head.snapshot.categories).map(({ id, name, archived }) => [
-        id,
-        { id, name, archived },
-      ]),
+  function wireHead(
+    request: FastifyRequest,
+    head: Head,
+  ): Omit<Head, "snapshot"> & { snapshot: WireSnapshot } {
+    if (request.headers[journalVersionHeader] === "2") return head;
+    const categories =
+      request.headers[categoryColorHeader] === "1"
+        ? head.snapshot.categories
+        : Object.fromEntries(
+            Object.values(head.snapshot.categories).map(({ id, name, archived }) => [
+              id,
+              { id, name, archived },
+            ]),
+          );
+    const expenses = Object.fromEntries(
+      Object.entries(head.snapshot.expenses).filter(([, expense]) => !expense.large),
     );
-    return { ...head, snapshot: { ...head.snapshot, categories } };
+    return { ...head, snapshot: { schemaVersion: 1, categories, expenses } };
   }
 
   app.get("/api/sync", async (request, reply) => {

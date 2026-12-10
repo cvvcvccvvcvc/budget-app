@@ -4,10 +4,15 @@ import {
   emptySnapshot,
   hasNewFutureDate,
   headSchema,
+  journalVersionHeader,
+  pushSchema,
+  upgradeSnapshot,
   missingCategoryHues,
   sameSnapshot,
   withCategoryHues,
 } from "../../shared/model.ts";
+import { exceededHardBudget, hardBudgetMessage } from "../../shared/budget.ts";
+import type { Conflict } from "../../shared/merge.ts";
 import type { Head, Push } from "../../shared/model.ts";
 import { change, isDirty, JournalError, read, wipeLocal } from "./journal.ts";
 
@@ -17,7 +22,10 @@ class SyncProtocolError extends Error {}
 
 function request(path: string, options?: RequestInit) {
   const headers = new Headers(options?.headers);
-  if (path === "/api/sync") headers.set(categoryColorHeader, "1");
+  if (path === "/api/sync") {
+    headers.set(categoryColorHeader, "1");
+    headers.set(journalVersionHeader, "2");
+  }
   return fetch(path, { ...options, headers, signal: AbortSignal.timeout(12_000) });
 }
 
@@ -27,18 +35,25 @@ function acceptHead(journal: Awaited<ReturnType<typeof read>>, head: Head) {
     if (sameSnapshot(journal.working, empty) || sameSnapshot(journal.working, head.snapshot)) {
       journal.working = structuredClone(head.snapshot);
       journal.base = head;
+      journal.legacyBase = undefined;
     } else if (journal.base || !sameSnapshot(head.snapshot, empty)) {
       journal.reconcile = head;
     } else {
       journal.base = head;
+      journal.legacyBase = undefined;
     }
     return;
   }
-  if (head.revision <= journal.base.revision) return;
+  if (
+    head.revision < journal.base.revision ||
+    (head.revision === journal.base.revision && !journal.legacyBase)
+  )
+    return;
   const merged = mergeSnapshots(journal.base.snapshot, journal.working, head.snapshot);
   journal.working = merged.snapshot;
   journal.conflicts = merged.conflicts;
   journal.base = head;
+  journal.legacyBase = undefined;
 }
 
 async function decodeHead(response: Response) {
@@ -63,7 +78,11 @@ async function syncOnce(): Promise<SyncStatus> {
       if (response.status === 401) return "login";
       if (response.status === 422) {
         const problem = await response.json().catch(() => null);
-        if (problem?.error !== "future-expense-date") {
+        if (
+          problem?.error !== "future-expense-date" &&
+          problem?.error !== "hard-budget" &&
+          problem?.error !== "upgrade-required"
+        ) {
           throw new SyncProtocolError("Сервер отклонил снимок. Локальные записи сохранены");
         }
         await change((current) => {
@@ -79,18 +98,28 @@ async function syncOnce(): Promise<SyncStatus> {
         if (!current.trusted || current.pending?.id !== id) return false;
         current.pending = null;
         if (response.ok) {
-          current.working = withCategoryHues(
+          const sent = upgradeSnapshot(pushSchema.parse(JSON.parse(body)).snapshot);
+          const normalizedSent = withCategoryHues(sent, missingCategoryHues(sent, head.snapshot));
+          const working = withCategoryHues(
             current.working,
             missingCategoryHues(current.working, head.snapshot),
           );
+          const merged = mergeSnapshots(normalizedSent, working, head.snapshot);
+          current.working = merged.snapshot;
+          current.conflicts = merged.conflicts;
           current.base = head;
+          current.legacyBase = undefined;
         } else acceptHead(current, head);
         return true;
       });
       continue;
     }
 
-    if (journal.base && !sameSnapshot(journal.base.snapshot, journal.working)) {
+    if (
+      journal.base &&
+      !journal.legacyBase &&
+      !sameSnapshot(journal.base.snapshot, journal.working)
+    ) {
       await change((current) => {
         if (
           !current.trusted ||
@@ -98,12 +127,22 @@ async function syncOnce(): Promise<SyncStatus> {
           current.reconcile ||
           current.conflicts.length ||
           !current.base ||
+          current.legacyBase ||
           sameSnapshot(current.working, current.base.snapshot)
         )
           return false;
         if (hasNewFutureDate(current.working, current.base.snapshot)) {
           throw new SyncProtocolError(
             "Чтобы синхронизировать журнал, исправьте даты будущих покупок в обзоре",
+          );
+        }
+        const limit = exceededHardBudget(current.working, current.base.snapshot);
+        if (limit) {
+          throw new SyncProtocolError(
+            hardBudgetMessage(limit) +
+              " · " +
+              limit.month +
+              ". Офлайн-записи сохранены. Сверьте траты или лимит, чтобы завершить обмен.",
           );
         }
         const id = crypto.randomUUID();
@@ -129,7 +168,9 @@ async function syncOnce(): Promise<SyncStatus> {
         current.pending ||
         current.reconcile ||
         current.conflicts.length ||
-        (current.base?.generation === head.generation && current.base.revision >= head.revision)
+        (current.base?.generation === head.generation &&
+          (current.base.revision > head.revision ||
+            (current.base.revision === head.revision && !current.legacyBase)))
       )
         return false;
       // A response from a previous generation can arrive after another tab has advanced the base.
@@ -247,6 +288,7 @@ export function reconcileGenerations() {
     // Without a common base, keep entries from either copy until the owner reviews collisions.
     const merged = mergeSnapshots(emptySnapshot(), journal.working, head.snapshot);
     journal.base = head;
+    journal.legacyBase = undefined;
     journal.reconcile = null;
     journal.working = merged.snapshot;
     journal.conflicts = merged.conflicts;
@@ -254,7 +296,7 @@ export function reconcileGenerations() {
   });
 }
 
-export function resolveConflict(kind: "expenses" | "categories", id: string, takeRemote: boolean) {
+export function resolveConflict(kind: Conflict["kind"], id: string, takeRemote: boolean) {
   return change((journal) => {
     if (!journal.trusted) return false;
     const index = journal.conflicts.findIndex(
@@ -265,6 +307,10 @@ export function resolveConflict(kind: "expenses" | "categories", id: string, tak
     if (takeRemote && conflict.kind === "expenses") {
       if (conflict.remote) journal.working.expenses[id] = conflict.remote;
       else delete journal.working.expenses[id];
+    }
+    if (takeRemote && conflict.kind === "budgets") {
+      if (conflict.remote) journal.working.budgets[id] = conflict.remote;
+      else delete journal.working.budgets[id];
     }
     if (takeRemote && conflict.kind === "categories")
       journal.working.categories[id] = conflict.remote;

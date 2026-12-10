@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { flushSync } from "react-dom";
 import { formatMoney, journalDate, moneyInput } from "../../shared/model.ts";
-import type { Category, Expense } from "../../shared/model.ts";
+import type { Budget, Category, Expense } from "../../shared/model.ts";
 import { CategoryDot, categoryHue } from "../features/categories/Categories.tsx";
 import {
   blankDraft,
@@ -93,6 +93,7 @@ function ExpenseValue({
       <small>
         {expense.spentOn} ·{" "}
         {expense.categoryId ? categories[expense.categoryId]?.name : "Без категории"}
+        {expense.large && " · Крупная трата"}
       </small>
     </p>
   );
@@ -107,6 +108,32 @@ function CategoryValue({ category }: { category?: Category }) {
       {category.archived ? " · архив" : ""}
       <small> · {hue}°</small>
     </p>
+  );
+}
+
+function BudgetValue({ budget }: { budget?: Budget }) {
+  if (!budget) return <p>Лимит удалён</p>;
+  return (
+    <div>
+      <p>
+        <CategoryDot hue={budget.hue} /> {budget.name} ·{" "}
+        {budget.kind === "hard" ? "строгий" : "мягкий"}
+      </p>
+      {Object.entries(budget.defaults)
+        .sort()
+        .map(([month, amount]) => (
+          <small key={month}>
+            С {month} · {amount === null ? "без суммы по умолчанию" : formatMoney(amount)}
+          </small>
+        ))}
+      {Object.entries(budget.months)
+        .sort()
+        .map(([month, amount]) => (
+          <small key={month}>
+            На {month} · {formatMoney(amount)}
+          </small>
+        ))}
+    </div>
   );
 }
 
@@ -479,7 +506,13 @@ export function App() {
           {journal.conflicts.map((conflict) => (
             <section className="review" key={conflict.id}>
               <h3>
-                {conflict.kind === "expenses" ? "Разные версии покупки" : "Разные версии категории"}
+                {
+                  {
+                    expenses: "Разные версии покупки",
+                    categories: "Разные версии категории",
+                    budgets: "Разные версии лимита",
+                  }[conflict.kind]
+                }
               </h3>
               <div className="versions">
                 <div>
@@ -489,8 +522,10 @@ export function App() {
                       expense={journal.working.expenses[conflict.id]}
                       categories={journal.working.categories}
                     />
-                  ) : (
+                  ) : conflict.kind === "categories" ? (
                     <CategoryValue category={journal.working.categories[conflict.id]} />
+                  ) : (
+                    <BudgetValue budget={journal.working.budgets[conflict.id]} />
                   )}
                 </div>
                 <div>
@@ -500,8 +535,10 @@ export function App() {
                       expense={conflict.remote}
                       categories={journal.base?.snapshot.categories ?? journal.working.categories}
                     />
-                  ) : (
+                  ) : conflict.kind === "categories" ? (
                     <CategoryValue category={conflict.remote} />
+                  ) : (
+                    <BudgetValue budget={conflict.remote} />
                   )}
                 </div>
               </div>

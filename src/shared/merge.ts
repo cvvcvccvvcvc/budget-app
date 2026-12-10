@@ -1,9 +1,10 @@
-import { sameCategory, sameExpense } from "./model.ts";
-import type { Category, Expense, Snapshot } from "./model.ts";
+import { sameBudget, sameCategory, sameExpense } from "./model.ts";
+import type { Budget, Category, Expense, Snapshot } from "./model.ts";
 
 export type Conflict =
   | { kind: "expenses"; id: string; remote?: Expense }
-  | { kind: "categories"; id: string; remote: Category };
+  | { kind: "categories"; id: string; remote: Category }
+  | { kind: "budgets"; id: string; remote?: Budget };
 
 function mergeCollection<T>(
   base: Record<string, T>,
@@ -47,5 +48,12 @@ export function mergeSnapshots(base: Snapshot, local: Snapshot, remote: Snapshot
       },
     ),
   };
-  return { snapshot: { schemaVersion: 1 as const, expenses, categories }, conflicts };
+  const budgets = mergeCollection(
+    base.budgets,
+    local.budgets,
+    remote.budgets,
+    sameBudget,
+    (id, value) => conflicts.push({ kind: "budgets", id, remote: value }),
+  );
+  return { snapshot: { schemaVersion: 2 as const, expenses, categories, budgets }, conflicts };
 }

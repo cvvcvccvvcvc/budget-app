@@ -7,8 +7,10 @@ import {
   headSchema,
   missingCategoryHues,
   withCategoryHues,
+  upgradeSnapshot,
 } from "../shared/model.ts";
-import type { Head, Push } from "../shared/model.ts";
+import { exceededHardBudget } from "../shared/budget.ts";
+import type { Head, Push, Snapshot } from "../shared/model.ts";
 
 function transaction<T>(db: DatabaseSync, run: () => T): T {
   db.exec("BEGIN IMMEDIATE");
@@ -28,8 +30,8 @@ export function openStore(path: string) {
     db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA busy_timeout = 5000");
     transaction(db, () => {
       const currentVersion = db.prepare("PRAGMA user_version").get()?.user_version;
-      if (currentVersion === 2) return;
-      if (currentVersion !== 0 && currentVersion !== 1)
+      if (currentVersion === 3) return;
+      if (currentVersion !== 0 && currentVersion !== 1 && currentVersion !== 2)
         throw new Error("Unsupported SQLite schema");
       if (currentVersion === 0) {
         db.exec(readFileSync(new URL("../../migrations/001_initial.sql", import.meta.url), "utf8"));
@@ -38,10 +40,17 @@ export function openStore(path: string) {
           JSON.stringify(emptySnapshot()),
         );
       }
+      if (currentVersion < 2)
+        db.exec(
+          readFileSync(new URL("../../migrations/002_category_hues.sql", import.meta.url), "utf8"),
+        );
       db.exec(
-        readFileSync(new URL("../../migrations/002_category_hues.sql", import.meta.url), "utf8"),
+        readFileSync(
+          new URL("../../migrations/003_preserved_journal.sql", import.meta.url),
+          "utf8",
+        ),
       );
-      db.exec("PRAGMA user_version = 2");
+      db.exec("PRAGMA user_version = 3");
     });
   } catch (error) {
     db.close();
@@ -56,13 +65,25 @@ export function openStore(path: string) {
     return headSchema.parse({ ...row, snapshot: JSON.parse(row.snapshot) });
   }
 
+  type Extensions = Pick<Snapshot, "expenses" | "budgets">;
+  function extend(snapshot: Snapshot, extra: Extensions | null): Snapshot {
+    return extra
+      ? {
+          ...snapshot,
+          expenses: { ...snapshot.expenses, ...extra.expenses },
+          budgets: extra.budgets,
+        }
+      : snapshot;
+  }
+
   function push(request: Push, rawBodyDigest: string) {
     return transaction(db, () => {
       const current = head();
+      const submitted = upgradeSnapshot(request.snapshot);
       if (request.generation !== current.generation) return { status: 409 as const, body: current };
       const previous = db
         .prepare(
-          "SELECT digest, revision, preserved_category_hues FROM accepted_requests WHERE id = ?",
+          "SELECT digest, revision, preserved_category_hues, preserved_journal FROM accepted_requests WHERE id = ?",
         )
         .get(request.requestId);
       if (previous) {
@@ -73,10 +94,17 @@ export function openStore(path: string) {
           body: {
             generation: request.generation,
             revision: previous.revision,
-            snapshot:
+            snapshot: withCategoryHues(
+              extend(
+                submitted,
+                typeof previous.preserved_journal === "string"
+                  ? JSON.parse(previous.preserved_journal)
+                  : null,
+              ),
               typeof previous.preserved_category_hues === "string"
-                ? withCategoryHues(request.snapshot, JSON.parse(previous.preserved_category_hues))
-                : request.snapshot,
+                ? JSON.parse(previous.preserved_category_hues)
+                : {},
+            ),
           },
         };
       }
@@ -88,23 +116,40 @@ export function openStore(path: string) {
       ) {
         return { status: 422 as const };
       }
-      if (hasNewFutureDate(request.snapshot, current.snapshot)) {
+      let extra: Extensions | null = null;
+      if (request.snapshot.schemaVersion === 1) {
+        const expenses = Object.fromEntries(
+          Object.entries(current.snapshot.expenses).filter(([, expense]) => expense.large),
+        );
+        if (Object.keys(expenses).some((id) => Object.hasOwn(submitted.expenses, id))) {
+          return { status: 422 as const, body: { error: "upgrade-required" } };
+        }
+        if (Object.keys(expenses).length || Object.keys(current.snapshot.budgets).length) {
+          extra = { expenses, budgets: current.snapshot.budgets };
+        }
+      }
+      const candidate = extend(submitted, extra);
+      if (hasNewFutureDate(candidate, current.snapshot)) {
         return { status: 422 as const, body: { error: "future-expense-date" } };
       }
+      if (exceededHardBudget(candidate, current.snapshot)) {
+        return { status: 422 as const, body: { error: "hard-budget" } };
+      }
       const revision = current.revision + 1;
-      const preservedHues = missingCategoryHues(request.snapshot, current.snapshot);
-      const snapshot = withCategoryHues(request.snapshot, preservedHues);
+      const preservedHues = missingCategoryHues(candidate, current.snapshot);
+      const snapshot = withCategoryHues(candidate, preservedHues);
       db.prepare("UPDATE sync_state SET revision = ?, snapshot = ? WHERE singleton = 1").run(
         revision,
         JSON.stringify(snapshot),
       );
       db.prepare(
-        "INSERT INTO accepted_requests (id, digest, revision, preserved_category_hues) VALUES (?, ?, ?, ?)",
+        "INSERT INTO accepted_requests (id, digest, revision, preserved_category_hues, preserved_journal) VALUES (?, ?, ?, ?, ?)",
       ).run(
         request.requestId,
         rawBodyDigest,
         revision,
         Object.keys(preservedHues).length ? JSON.stringify(preservedHues) : null,
+        extra ? JSON.stringify(extra) : null,
       );
       return { status: 200 as const, body: { generation: request.generation, revision, snapshot } };
     });

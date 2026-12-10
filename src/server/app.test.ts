@@ -4,7 +4,13 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { categoryColorHeader, headSchema, emptySnapshot, journalDate } from "../shared/model.ts";
+import {
+  categoryColorHeader,
+  journalVersionHeader,
+  headSchema,
+  emptySnapshot,
+  journalDate,
+} from "../shared/model.ts";
 import { makeApp } from "./app.ts";
 import { hashPassword } from "./auth.ts";
 
@@ -56,7 +62,7 @@ test("session, origin, CAS and durable retry survive reopening the database", as
         },
       },
     };
-    const push = (payload: unknown, colors = false) =>
+    const push = (payload: unknown, colors = false, journalV2 = false) =>
       app.inject({
         method: "PUT",
         url: "/api/sync",
@@ -66,6 +72,7 @@ test("session, origin, CAS and durable retry survive reopening the database", as
           origin,
           "content-type": "application/json",
           ...(colors ? { [categoryColorHeader]: "1" } : {}),
+          ...(journalV2 ? { [journalVersionHeader]: "2" } : {}),
         },
       });
 
@@ -143,6 +150,64 @@ test("session, origin, CAS and durable retry survive reopening the database", as
       headSchema.parse(legacyHead.json()).snapshot.categories[categoryId].hue,
       undefined,
     );
+    const budgetId = randomUUID();
+    const largeId = randomUUID();
+    const everyday = body.snapshot.expenses[id];
+    const limits = {
+      [budgetId]: {
+        id: budgetId,
+        name: "Строгий",
+        kind: "hard",
+        hue: 8,
+        defaults: {},
+        months: { [everyday.spentOn.slice(0, 7)]: 20_000 },
+      },
+    };
+    const separate = {
+      ...fresh,
+      requestId: randomUUID(),
+      baseRevision: 5,
+      snapshot: {
+        ...fresh.snapshot,
+        budgets: limits,
+        expenses: {
+          ...fresh.snapshot.expenses,
+          [largeId]: { ...everyday, id: largeId, large: true, amountKopecks: 3_000_000 },
+        },
+      },
+    };
+    const savedSeparate = await push(separate, true, true);
+    assert.equal(savedSeparate.statusCode, 200);
+    assert.equal(headSchema.parse(savedSeparate.json()).snapshot.expenses[largeId].large, true);
+    const overBudget = {
+      ...separate,
+      requestId: randomUUID(),
+      baseRevision: 6,
+      snapshot: {
+        ...separate.snapshot,
+        expenses: { ...separate.snapshot.expenses, [id]: { ...everyday, amountKopecks: 20_001 } },
+      },
+    };
+    assert.deepEqual((await push(overBudget, true, true)).json(), { error: "hard-budget" });
+    const v1 = {
+      ...fresh,
+      requestId: randomUUID(),
+      baseRevision: 6,
+      snapshot: {
+        schemaVersion: 1,
+        categories: fresh.snapshot.categories,
+        expenses: { [id]: { ...everyday, title: "Кофе с собой" } },
+      },
+    };
+    const oldReply = await push(v1, true);
+    assert.equal(oldReply.statusCode, 200);
+    assert.equal(oldReply.json().snapshot.schemaVersion, 1);
+    assert.deepEqual(Object.keys(oldReply.json().snapshot.expenses), [id]);
+    await app.close();
+    app = await makeApp(config);
+    const expandedReply = headSchema.parse((await push(v1, true, true)).json());
+    assert.equal(expandedReply.snapshot.expenses[largeId].large, true);
+    assert.deepEqual(expandedReply.snapshot.budgets, limits);
     assert.equal(
       (await app.inject({ url: "/api/session", method: "DELETE", headers: { cookie, origin } }))
         .statusCode,

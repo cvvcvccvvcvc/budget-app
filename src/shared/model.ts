@@ -5,7 +5,7 @@ export const titleSchema = z.string().trim().min(1).max(200);
 export const categoryNameSchema = z.string().trim().min(1).max(80);
 export const dateSchema = z.iso.date();
 
-export const expenseSchema = z.strictObject({
+const everydayExpenseSchema = z.strictObject({
   id: idSchema,
   title: titleSchema,
   amountKopecks: z.number().int().positive(),
@@ -14,57 +14,96 @@ export const expenseSchema = z.strictObject({
   createdAt: z.iso.datetime(),
 });
 
+export const expenseSchema = everydayExpenseSchema.extend({ large: z.literal(true).optional() });
+
+export const hueSchema = z.number().int().min(0).max(359);
 export const categorySchema = z.strictObject({
   id: idSchema,
   name: categoryNameSchema,
   archived: z.boolean(),
-  hue: z.number().int().min(0).max(359).optional(),
+  hue: hueSchema.optional(),
 });
 
-export const snapshotSchema = z
-  .strictObject({
-    schemaVersion: z.literal(1),
-    expenses: z.record(idSchema, expenseSchema),
-    categories: z.record(idSchema, categorySchema),
-  })
+const monthSchema = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/u);
+const budgetAmount = z.number().int().nonnegative();
+export const budgetSchema = z.strictObject({
+  id: idSchema,
+  name: categoryNameSchema,
+  kind: z.enum(["soft", "hard"]),
+  hue: hueSchema,
+  defaults: z.record(monthSchema, budgetAmount.nullable()),
+  months: z.record(monthSchema, budgetAmount),
+});
+
+const categoriesSchema = z.record(idSchema, categorySchema);
+const legacySnapshotSchema = z.strictObject({
+  schemaVersion: z.literal(1),
+  expenses: z.record(idSchema, everydayExpenseSchema),
+  categories: categoriesSchema,
+});
+const currentSnapshotSchema = z.strictObject({
+  schemaVersion: z.literal(2),
+  expenses: z.record(idSchema, expenseSchema),
+  categories: categoriesSchema,
+  budgets: z.record(idSchema, budgetSchema),
+});
+
+const wireSnapshotSchema = z
+  .discriminatedUnion("schemaVersion", [legacySnapshotSchema, currentSnapshotSchema])
   .refine(
-    ({ expenses, categories }) =>
+    ({ expenses, categories, ...snapshot }) =>
       Object.entries(expenses).every(
         ([id, expense]) =>
           id === expense.id &&
           (expense.categoryId === null || Object.hasOwn(categories, expense.categoryId)),
-      ) && Object.entries(categories).every(([id, category]) => id === category.id),
+      ) &&
+      Object.entries(categories).every(([id, category]) => id === category.id) &&
+      (snapshot.schemaVersion === 1 ||
+        Object.entries(snapshot.budgets).every(([id, budget]) => id === budget.id)),
     "Неверная ссылка или идентификатор",
   );
 
-const revisionSchema = z.number().int().nonnegative();
-export const headSchema = z.strictObject({
-  generation: idSchema,
-  revision: revisionSchema,
-  snapshot: snapshotSchema,
-});
-export const pushSchema = z.strictObject({
-  generation: idSchema,
-  baseRevision: revisionSchema,
-  requestId: idSchema,
-  snapshot: snapshotSchema,
-});
-
 export type Expense = z.infer<typeof expenseSchema>;
 export type Category = z.infer<typeof categorySchema>;
-export type Snapshot = z.infer<typeof snapshotSchema>;
+export type Budget = z.infer<typeof budgetSchema>;
+export type Snapshot = z.infer<typeof currentSnapshotSchema>;
+export type WireSnapshot = z.infer<typeof wireSnapshotSchema>;
+
+export function upgradeSnapshot(snapshot: WireSnapshot): Snapshot {
+  return snapshot.schemaVersion === 2 ? snapshot : { ...snapshot, schemaVersion: 2, budgets: {} };
+}
+
+export const snapshotSchema = wireSnapshotSchema.transform(upgradeSnapshot);
+const headFields = {
+  generation: idSchema,
+  revision: z.number().int().nonnegative(),
+};
+export const headSchema = z.strictObject({ ...headFields, snapshot: snapshotSchema });
+export const pushSchema = z.strictObject({
+  generation: idSchema,
+  baseRevision: headFields.revision,
+  requestId: idSchema,
+  snapshot: wireSnapshotSchema,
+});
+
 export type Head = z.infer<typeof headSchema>;
 export type Push = z.infer<typeof pushSchema>;
+export const journalVersionHeader = "x-budget-journal-version";
 
-export const emptySnapshot = (): Snapshot => ({ schemaVersion: 1, expenses: {}, categories: {} });
+export const emptySnapshot = (): Snapshot => ({
+  schemaVersion: 2,
+  expenses: {},
+  categories: {},
+  budgets: {},
+});
 
-export function parseMoney(input: string): number | undefined {
+export function parseMoney(input: string, allowZero = false): number | undefined {
   const match = input.trim().match(/^(\d+)(?:[,.](\d{1,2}))?$/u);
   if (!match) return;
   const rubles = match[1].replace(/^0+(?=\d)/u, "");
   if (rubles.length > 14) return;
   const kopecks = Number(rubles) * 100 + Number((match[2] ?? "").padEnd(2, "0"));
-  if (kopecks > 0 && Number.isSafeInteger(kopecks)) return kopecks;
+  if (Number.isSafeInteger(kopecks) && (kopecks > 0 || allowZero)) return kopecks;
 }
 
 const rubles = new Intl.NumberFormat("ru-RU");
@@ -114,7 +153,8 @@ export function sameExpense(a?: Expense, b?: Expense) {
       a.amountKopecks === b.amountKopecks &&
       a.spentOn === b.spentOn &&
       a.categoryId === b.categoryId &&
-      a.createdAt === b.createdAt)
+      a.createdAt === b.createdAt &&
+      a.large === b.large)
   );
 }
 
@@ -139,10 +179,25 @@ function sameCollection<T>(
   return ids.length === Object.keys(b).length && ids.every((id) => equals(a[id], b[id]));
 }
 
+export function sameBudget(a?: Budget, b?: Budget) {
+  return (
+    a === b ||
+    (!!a &&
+      !!b &&
+      a.id === b.id &&
+      a.name === b.name &&
+      a.kind === b.kind &&
+      a.hue === b.hue &&
+      sameCollection(a.defaults, b.defaults, Object.is) &&
+      sameCollection(a.months, b.months, Object.is))
+  );
+}
+
 export function sameSnapshot(a: Snapshot, b: Snapshot) {
   return (
     sameCollection(a.expenses, b.expenses, sameExpense) &&
-    sameCollection(a.categories, b.categories, sameCategory)
+    sameCollection(a.categories, b.categories, sameCategory) &&
+    sameCollection(a.budgets, b.budgets, sameBudget)
   );
 }
 
@@ -167,12 +222,12 @@ export function withCategoryHues(snapshot: Snapshot, hues: Record<string, number
   return { ...snapshot, categories };
 }
 
-export function summarize(snapshot: Snapshot, month: string) {
+export function summarize(snapshot: Snapshot, month: string, large = false) {
   const days = new Map<string, Expense[]>();
   const totals = new Map<string | null, bigint>();
   let total = 0n;
   const expenses = Object.values(snapshot.expenses)
-    .filter((expense) => expense.spentOn.slice(0, 7) === month)
+    .filter((expense) => expense.spentOn.slice(0, 7) === month && !!expense.large === large)
     .sort(
       (a, b) =>
         b.spentOn.localeCompare(a.spentOn) ||
