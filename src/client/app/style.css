@@ -828,17 +828,36 @@ progress::-moz-progress-bar {
 }
 .daily-spending {
   display: grid;
-  gap: 12px;
+  gap: 9px;
 }
-.daily-spending > div > span {
-  display: block;
+.daily-total {
+  font-size: 13px;
+}
+.daily-total b {
+  font-size: 16px;
+  font-variant-numeric: tabular-nums;
+}
+.daily-spending progress {
+  height: 6px;
+  margin-block-start: 0;
+}
+.daily-values {
+  align-items: baseline;
+  gap: 5px;
+  margin-block-start: 3px;
   color: var(--muted);
   font-size: 12px;
-  margin-block-end: 3px;
-}
-.daily-spending > div > b {
-  font-size: 20px;
   font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.daily-values b {
+  color: var(--ink);
+}
+.daily-values .budget-exceeded b {
+  color: inherit;
+}
+.daily-values > :last-child {
+  text-align: end;
 }
 .daily-spending ul,
 .month-budget ul,
@@ -854,7 +873,6 @@ progress::-moz-progress-bar {
   align-items: baseline;
   overflow-wrap: anywhere;
 }
-.daily-spending li > b,
 .category-chart li > b {
   white-space: nowrap;
 }
@@ -1171,7 +1189,6 @@ dialog > * + * {
   .expense-layout .daily-spending {
     grid-row: 4;
     margin-block-start: 16px;
-    background: var(--canvas);
   }
   .entry-actions {
     grid-row: 5;

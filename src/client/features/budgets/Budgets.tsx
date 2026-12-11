@@ -22,6 +22,7 @@ import { Dialog } from "../../app/Dialog.tsx";
 import { CategoryDot, hueColor, Palette } from "../categories/Categories.tsx";
 
 const defaultHue = 225;
+const unnamedBudget = "Без названия";
 
 function Remaining({ value }: { value: bigint }) {
   const exceeded = value < 0n;
@@ -36,28 +37,51 @@ export function DailySpending({ snapshot }: { snapshot: Snapshot }) {
   const { spent, guides } = dailySpending(snapshot, journalDate());
   return (
     <section className="card daily-spending" aria-label="Расходы сегодня">
-      <div>
-        <span>Потрачено сегодня</span>
+      <div className="line daily-total">
+        <span>Сегодня потрачено</span>
         <b>{formatMoney(spent)}</b>
       </div>
-      <div>
-        <span>Ориентир на день</span>
-        {guides.length ? (
-          <ul>
-            {guides.map(({ budget, guide }) => (
-              <li className="line" key={budget.id}>
-                <span>
-                  <CategoryDot hue={budget.hue} /> {budget.name}
-                </span>
-                <b>{formatMoney(guide)}</b>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <b>—</b>
-        )}
-      </div>
+      {!!guides.length && (
+        <ul>
+          {guides.map(({ budget, guide }, index) => (
+            <li key={budget.id}>
+              <BudgetProgress
+                spent={spent}
+                limit={guide}
+                hue={budget.hue}
+                label={`Ориентир на день: ${budget.name === unnamedBudget ? `лимит ${index + 1}` : budget.name}`}
+              />
+              <div className="line daily-values">
+                <Remaining value={guide - spent} />
+                <span>из {formatMoney(guide)}</span>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
     </section>
+  );
+}
+
+function BudgetProgress({
+  spent,
+  limit,
+  hue,
+  label,
+}: {
+  spent: bigint;
+  limit: bigint;
+  hue: number;
+  label: string;
+}) {
+  return (
+    <progress
+      max={1000}
+      value={spent === 0n ? 0 : spent >= limit ? 1000 : Number((spent * 1000n) / limit)}
+      aria-label={label}
+      aria-valuetext={`${formatMoney(spent)} из ${formatMoney(limit)}`}
+      style={{ "--category-progress": hueColor(hue) } as CSSProperties}
+    />
   );
 }
 
@@ -103,7 +127,7 @@ function newBudgetDraft(month: string, original?: Budget): BudgetDraft {
     id: crypto.randomUUID(),
     month,
     original,
-    name: original?.name ?? "",
+    name: original && original.name !== unnamedBudget ? original.name : "",
     hue: original?.hue ?? defaultHue,
     monthly: monthly === undefined ? "" : moneyInput(monthly),
     recurring: recurring === undefined ? "" : moneyInput(recurring),
@@ -151,7 +175,7 @@ function BudgetEditor({
 
   function submit(event: FormEvent) {
     event.preventDefault();
-    const validated = categoryNameSchema.safeParse(name);
+    const validated = categoryNameSchema.safeParse(name.trim() || unnamedBudget);
     const oneMonth = parseMoney(monthly, true);
     const repeated = parseMoney(recurring, true);
     if (
@@ -203,7 +227,7 @@ function BudgetEditor({
       )}
       <div className="budget-fields">
         <label className="field">
-          Название
+          Название <small>необязательно</small>
           <input
             value={name}
             disabled={busy}
@@ -255,7 +279,10 @@ function BudgetEditor({
       </div>
       {confirm && budget && (
         <Dialog title="Удалить лимит?" onClose={() => setConfirm(false)}>
-          <p>«{budget.name}» исчезнет из бюджета за все месяцы.</p>
+          <p>
+            {budget.name === unnamedBudget ? "Этот лимит" : `«${budget.name}»`} исчезнет из бюджета
+            за все месяцы.
+          </p>
           <div className="actions">
             <button type="button" className="secondary" onClick={() => setConfirm(false)}>
               Отмена
@@ -345,19 +372,20 @@ export function Budgets({
         <strong className="total-amount">{formatMoney(spent)}</strong>
       </div>
       <div className="budget-list">
-        {budgets.map((budget) => {
+        {budgets.map((budget, index) => {
           const amount = budgetAmount(budget, month);
           const limit = amount === undefined ? undefined : BigInt(amount);
+          const label = budget.name === unnamedBudget ? `Лимит ${index + 1}` : budget.name;
           return (
             <article className="card budget-limit" key={budget.id}>
               <div className="line">
                 <h2>
-                  <CategoryDot hue={budget.hue} /> {budget.name}
+                  <CategoryDot hue={budget.hue} /> {label}
                 </h2>
                 <button
                   type="button"
                   className="plain budget-link"
-                  aria-label={`Изменить лимит «${budget.name}»`}
+                  aria-label={`Изменить лимит «${label}»`}
                   disabled={!loaded || !!draft}
                   onClick={() => updateDraft(newBudgetDraft(month, budget))}
                 >
@@ -372,13 +400,11 @@ export function Budgets({
               </div>
               {limit !== undefined && (
                 <>
-                  <progress
-                    max={1000}
-                    value={
-                      spent === 0n ? 0 : spent >= limit ? 1000 : Number((spent * 1000n) / limit)
-                    }
-                    aria-label={`Использовано по лимиту «${budget.name}»`}
-                    style={{ "--category-progress": hueColor(budget.hue) } as CSSProperties}
+                  <BudgetProgress
+                    spent={spent}
+                    limit={limit}
+                    hue={budget.hue}
+                    label={`Использовано по лимиту «${label}»`}
                   />
                   <p>
                     <Remaining value={limit - spent} />
