@@ -85,37 +85,56 @@ function BudgetProgress({
   );
 }
 
-export function MonthRemaining({
+export function MonthSummary({
   snapshot,
   month,
+  spent,
+  onMonth,
   onBudget,
 }: {
   snapshot: Snapshot;
   month: string;
+  spent: bigint;
+  onMonth: (month: string) => void;
   onBudget: () => void;
 }) {
   const limits = monthBudgets(snapshot, month);
-  const spent = ordinaryTotal(snapshot, month);
   return (
-    <section className="card month-budget" aria-label="Бюджет месяца">
-      <div className="line">
-        <h2>Бюджет месяца</h2>
+    <section className="card month-summary" aria-label="Итоги месяца">
+      <div className="line month-summary-head">
+        <MonthPicker month={month} onMonth={onMonth} />
         <button type="button" className="plain budget-link" onClick={onBudget}>
           {limits.length ? "Настроить" : "Задать бюджет"}
         </button>
       </div>
-      {!!limits.length && (
-        <ul>
-          {limits.map(({ budget, amount }) => (
-            <li className="line" key={budget.id}>
-              <span>
-                <CategoryDot hue={budget.hue} /> {budget.name}
-              </span>
-              <Remaining value={amount - spent} />
-            </li>
-          ))}
-        </ul>
-      )}
+      <div className="month-summary-values">
+        <div>
+          <span className="muted">Потрачено</span>
+          <strong className="month-spent">{formatMoney(spent)}</strong>
+        </div>
+        <div>
+          <span className="muted">Остаток бюджета</span>
+          {limits.length ? (
+            <ul>
+              {limits.map(({ budget, amount }, index) => {
+                const balance = amount - spent;
+                return (
+                  <li key={budget.id}>
+                    <span className="visually-hidden">
+                      {budget.name === unnamedBudget ? `Лимит ${index + 1}` : budget.name}
+                      {": "}
+                    </span>
+                    <CategoryDot hue={budget.hue} />
+                    {balance < 0n ? <Remaining value={balance} /> : <b>{formatMoney(balance)}</b>}
+                  </li>
+                );
+              })}
+            </ul>
+          ) : (
+            <p className="month-no-budget">Не задан</p>
+          )}
+        </div>
+      </div>
     </section>
   );
 }
@@ -227,7 +246,9 @@ function BudgetEditor({
       )}
       <div className="budget-fields">
         <label className="field">
-          Название <small>необязательно</small>
+          <span>
+            Название <small>необязательно</small>
+          </span>
           <input
             value={name}
             disabled={busy}

@@ -737,20 +737,10 @@ input::placeholder {
 .report h2 {
   margin-block-end: 0.65rem;
 }
-.break-down,
 .list {
   list-style: none;
   padding: 0;
 }
-.break-down {
-  padding: 1rem;
-  display: grid;
-  gap: 0.8rem;
-}
-.break-down .line span {
-  overflow-wrap: anywhere;
-}
-.break-down b,
 .purchase strong {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -792,6 +782,7 @@ progress::-moz-progress-bar {
   border-block-start: 1px solid var(--border);
 }
 .purchase {
+  position: relative;
   width: 100%;
   display: flex;
   align-items: center;
@@ -799,7 +790,16 @@ progress::-moz-progress-bar {
   gap: 0.6rem;
   text-align: start;
   background: transparent;
-  padding: 0.7rem 0.85rem;
+  padding: 0.7rem 0.85rem 0.7rem 1.15rem;
+}
+.purchase::before {
+  position: absolute;
+  inset-block: 8px;
+  inset-inline-start: 5px;
+  inline-size: 4px;
+  border-radius: 2px;
+  background: var(--purchase-color, transparent);
+  content: "";
 }
 .purchase:hover {
   background: var(--tint);
@@ -822,7 +822,7 @@ progress::-moz-progress-bar {
 }
 
 .daily-spending,
-.month-budget {
+.month-summary {
   min-inline-size: 0;
   padding: 14px;
 }
@@ -860,42 +860,144 @@ progress::-moz-progress-bar {
   text-align: end;
 }
 .daily-spending ul,
-.month-budget ul,
-.category-chart ul {
+.month-summary ul,
+.category-report ul {
   list-style: none;
   padding: 0;
   display: grid;
   gap: 6px;
 }
-.daily-spending li,
-.month-budget li,
-.category-chart li {
-  align-items: baseline;
+.overview-summary {
+  display: grid;
+  align-items: start;
+  gap: 12px;
+}
+.month-summary-head {
+  gap: 8px;
+}
+.month-summary .month-picker {
+  margin: 0;
+  min-inline-size: 0;
+  gap: 6px;
+  font-size: 13px;
+}
+.month-summary .icon-btn {
+  min-width: 2.45rem;
+  min-height: 2.45rem;
+}
+.month-summary-values {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-block-start: 11px;
+  padding-block-start: 10px;
+  border-block-start: 1px solid var(--border);
+  font-size: 13px;
   overflow-wrap: anywhere;
 }
-.category-chart li > b {
-  white-space: nowrap;
+.month-summary-values > div + div {
+  padding-inline-start: 12px;
+  border-inline-start: 1px solid var(--border);
 }
-.overview > .daily-spending {
-  margin-block-end: 12px;
+.month-spent {
+  display: block;
+  margin-block-start: 2px;
+  font-size: 20px;
 }
-.month-budget {
-  margin-block-start: 12px;
+.month-summary ul,
+.month-no-budget {
+  margin-block-start: 4px;
 }
-.month-budget h2 {
-  font-size: 15px;
+.month-summary li {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+.month-summary li .category-dot {
+  flex: none;
+}
+.category-report {
+  padding: 10px 12px;
 }
 .category-chart {
   display: grid;
-  grid-template-columns: minmax(80px, 123px) minmax(0, 1fr);
-  align-items: start;
-  gap: 15px;
-  padding: 14px;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 0;
 }
-.category-pie {
+.category-report .chart-legend {
+  gap: 0;
+}
+.chart-key {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: auto auto;
+  align-content: center;
+  gap: 0 6px;
   inline-size: 100%;
-  aspect-ratio: 1;
-  border-radius: 50%;
+  block-size: var(--legend-row);
+  padding: 0 7px;
+  background: transparent;
+  text-align: start;
+  font-size: 12px;
+  line-height: 1.22;
+}
+.chart-key[aria-pressed="true"] {
+  background: var(--canvas);
+  border-color: var(--border);
+}
+.chart-key-title {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-weight: 620;
+}
+.chart-key-title .category-dot {
+  flex: none;
+}
+.chart-key-title span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chart-key small {
+  grid-column: 1 / -1;
+  padding-inline-start: 13px;
+  font-size: 11px;
+}
+.chart-rest {
+  margin-block-start: 7px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.chart-rest summary {
+  cursor: pointer;
+  width: fit-content;
+}
+.chart-rest ul {
+  border-block-start: 1px solid var(--border);
+  padding-block-start: 7px;
+  margin-block-start: 5px;
+  overflow-wrap: anywhere;
+}
+@media (min-width: 681px) {
+  .chart-key {
+    grid-template-columns: minmax(0, 1fr) auto minmax(90px, auto);
+    grid-template-rows: auto;
+    align-items: center;
+    gap: 12px;
+  }
+  .chart-key small {
+    grid-column: auto;
+    padding-inline-start: 0;
+    text-align: end;
+    font-size: 12px;
+  }
+}
+@media (min-width: 960px) {
+  .overview-summary {
+    grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr);
+  }
 }
 .inline-expense {
   margin-block-end: 14px;
