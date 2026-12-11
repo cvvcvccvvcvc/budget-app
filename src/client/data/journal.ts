@@ -9,7 +9,6 @@ import {
   sameExpense,
   sameSnapshot,
 } from "../../shared/model.ts";
-import { exceededHardBudget, hardBudgetMessage } from "../../shared/budget.ts";
 import type { Budget, Category, Expense, Head, Snapshot } from "../../shared/model.ts";
 import type { Conflict } from "../../shared/merge.ts";
 
@@ -22,7 +21,7 @@ export interface Draft {
 }
 
 export interface Journal {
-  version: 2;
+  version: 3;
   trusted: boolean;
   working: Snapshot;
   base: Head | null;
@@ -33,7 +32,7 @@ export interface Journal {
 }
 
 const unlocked = () => ({
-  version: 2 as const,
+  version: 3 as const,
   trusted: false,
   working: emptySnapshot(),
   base: null,
@@ -54,7 +53,7 @@ export function blankDraft(): Draft {
 
 function database() {
   return (connection ??= new Promise<IDBDatabase>((resolve, reject) => {
-    const request = indexedDB.open("life-budget", 2);
+    const request = indexedDB.open("life-budget", 3);
     request.onupgradeneeded = (event) => {
       if (event.oldVersion === 0) request.result.createObjectStore(storeName);
     };
@@ -114,17 +113,17 @@ async function transaction<T>(
 function readJournal(value: unknown): Journal {
   if (value === undefined) return unlocked();
   if (typeof value === "object" && value !== null && "version" in value) {
-    if (value.version === 2) return value as Journal;
-    if (value.version === 1) {
+    if (value.version === 3) return value as Journal;
+    if (value.version === 1 || value.version === 2) {
       const legacy = value as Omit<Journal, "version" | "working" | "base" | "reconcile"> & {
-        version: 1;
+        version: 1 | 2;
         working: unknown;
         base: unknown;
         reconcile: unknown;
       };
       return {
         ...legacy,
-        version: 2,
+        version: 3,
         working: snapshotSchema.parse(legacy.working),
         base: legacy.base ? headSchema.parse(legacy.base) : null,
         legacyBase: legacy.base ? true : undefined,
@@ -320,8 +319,6 @@ export async function writeExpense(expense: Expense, original?: Expense, slot?: 
       ...journal.working,
       expenses: { ...journal.working.expenses, [expense.id]: expense },
     };
-    const limit = exceededHardBudget(proposed, journal.working);
-    if (limit) throw new JournalError(hardBudgetMessage(limit));
     journal.working = proposed;
     if (slot) store.delete(draftPrefix + slot);
     return true;

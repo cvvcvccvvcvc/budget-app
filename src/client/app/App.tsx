@@ -1,16 +1,6 @@
-import {
-  ChartNoAxesColumn,
-  CloudCheck,
-  CloudOff,
-  Ellipsis,
-  Layers2,
-  SquarePen,
-  Tags,
-  Wallet,
-} from "lucide-react";
+import { ChartNoAxesColumn, CloudCheck, CloudOff, Layers2, SquarePen, Tags } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
-import { flushSync } from "react-dom";
 import { formatMoney, journalDate, moneyInput } from "../../shared/model.ts";
 import type { Budget, Category, Expense } from "../../shared/model.ts";
 import { Budgets } from "../features/budgets/Budgets.tsx";
@@ -100,7 +90,7 @@ function ExpenseValue({
   return (
     <p>
       <b>
-        {expense.title} · {formatMoney(expense.amountKopecks)}
+        {expense.title || "Без описания"} · {formatMoney(expense.amountKopecks)}
       </b>
       <small>
         {expense.spentOn} ·{" "}
@@ -129,7 +119,6 @@ function BudgetValue({ budget }: { budget?: Budget }) {
     <div>
       <p>
         <CategoryDot hue={budget.hue} /> {budget.name} ·{" "}
-        {budget.kind === "hard" ? "строгий" : "мягкий"}
       </p>
       {Object.entries(budget.defaults)
         .sort()
@@ -169,7 +158,6 @@ export function App() {
   const [drafts, setDrafts] = useState<Drafts>();
   const [editing, setEditing] = useState<{ original: Expense; draft: Draft }>();
   const [page, setPage] = useState<Page>("record");
-  const [addingLarge, setAddingLarge] = useState(false);
   const [month, setMonth] = useState(() => journalDate().slice(0, 7));
   const [notice, setNotice] = useState("");
   const [storageError, setStorageError] = useState("");
@@ -180,8 +168,8 @@ export function App() {
   const [accountError, setAccountError] = useState("");
   const [accountBusy, setAccountBusy] = useState(false);
   const [discard, setDiscard] = useState(false);
-  const titleRef = useRef<HTMLInputElement>(null);
-  const mobileMenu = useRef<HTMLDetailsElement>(null);
+  const layoutRef = useRef<HTMLDivElement>(null);
+  const contentRef = useRef<HTMLElement>(null);
   const slots = useRef<OpenedDrafts | null>(null);
   const loadingDraft = useRef<Promise<void> | null>(null);
   const sync = useRef<ReturnType<typeof createSync> | null>(null);
@@ -195,7 +183,6 @@ export function App() {
         slots.current?.large.release();
         slots.current = null;
         setDrafts(undefined);
-        setAddingLarge(false);
         setEditing(undefined);
         setPage("record");
       } else if (!slots.current && !loadingDraft.current) {
@@ -280,20 +267,13 @@ export function App() {
   }, [notice]);
 
   function navigate(next: Page) {
-    mobileMenu.current?.removeAttribute("open");
     setEditing(undefined);
-    setAddingLarge(false);
     setPage(next);
+    if (contentRef.current) contentRef.current.scrollTop = 0;
   }
 
   function record() {
-    flushSync(() => navigate("record"));
-    titleRef.current?.focus();
-  }
-
-  function recordLarge() {
-    flushSync(() => setAddingLarge(true));
-    titleRef.current?.focus();
+    navigate("record");
   }
 
   function edit(expense: Expense) {
@@ -343,7 +323,6 @@ export function App() {
       if (slot) slot.started = false;
       setDrafts((current) => current && { ...current, [scope]: blankDraft() });
       if (expense.large) {
-        setAddingLarge(false);
         setMonth(expense.spentOn.slice(0, 7));
       }
     }
@@ -398,8 +377,31 @@ export function App() {
     }
   }
 
+  useEffect(() => {
+    const viewport = window.visualViewport;
+    if (!viewport) return;
+    function resize() {
+      const element = layoutRef.current;
+      if (!element || !window.visualViewport) return;
+      const view = window.visualViewport;
+      const editingField = document.activeElement?.matches("input, textarea, select");
+      const keyboard =
+        innerWidth <= 680 && !!editingField && view.scale === 1 && innerHeight - view.height > 125;
+      element.classList.toggle("keyboard-open", keyboard);
+      if (keyboard) element.style.setProperty("--mobile-viewport", view.height + "px");
+      else element.style.removeProperty("--mobile-viewport");
+    }
+    viewport.addEventListener("resize", resize);
+    window.addEventListener("focusin", resize);
+    window.addEventListener("focusout", resize);
+    return () => {
+      viewport.removeEventListener("resize", resize);
+      window.removeEventListener("focusin", resize);
+      window.removeEventListener("focusout", resize);
+    };
+  }, []);
+
   function openAccount() {
-    mobileMenu.current?.removeAttribute("open");
     setDiscard(false);
     setAccountError("");
     setAccount(true);
@@ -429,8 +431,23 @@ export function App() {
     );
   }
 
+  const expenseForm = (inline = false) => (
+    <ExpenseForm
+      key={editing?.original.id ?? scope}
+      draft={editing?.draft ?? drafts[scope]}
+      large={editing ? !!editing.original.large : inline}
+      inline={inline}
+      original={editing?.original}
+      snapshot={journal.working}
+      onDraft={updateDraft}
+      onSave={save}
+      onDelete={remove}
+      onCancel={() => setEditing(undefined)}
+    />
+  );
+
   return (
-    <div className="layout">
+    <div className="layout" ref={layoutRef}>
       <aside className="sidebar">
         <Brand />
         <nav aria-label="Разделы журнала">
@@ -450,26 +467,16 @@ export function App() {
             <ChartNoAxesColumn aria-hidden="true" />
             Обзор
           </button>
+        </nav>
+        <div className="sidebar-secondary">
           <button
             type="button"
-            aria-current={page === "budget" ? "page" : undefined}
-            onClick={() => navigate("budget")}
-          >
-            <Wallet aria-hidden="true" />
-            Бюджет
-          </button>
-          <button
-            type="button"
-            aria-label="Крупные траты"
             aria-current={page === "large" ? "page" : undefined}
             onClick={() => navigate("large")}
           >
             <Layers2 aria-hidden="true" />
-            <span className="large-nav-label">Крупные траты</span>
-            <span className="large-nav-short">Крупные</span>
+            Крупные траты
           </button>
-        </nav>
-        <div className="sidebar-secondary">
           <button
             type="button"
             aria-current={page === "categories" ? "page" : undefined}
@@ -494,32 +501,37 @@ export function App() {
             )}
             {statusLabel}
           </button>
-          <details
-            className="mobile-menu"
-            ref={mobileMenu}
-            onKeyDown={(event) => {
-              if (event.key === "Escape") {
-                mobileMenu.current?.removeAttribute("open");
-                mobileMenu.current?.querySelector("summary")?.focus();
-              }
-            }}
-          >
-            <summary aria-label="Меню">
-              <Ellipsis size={19} aria-hidden="true" />
-            </summary>
-            <div className="mobile-menu-items">
-              <button type="button" onClick={() => navigate("categories")}>
-                <Tags aria-hidden="true" />
-                Категории
-              </button>
-              <button type="button" onClick={openAccount}>
+          <div className="mobile-actions">
+            <button
+              type="button"
+              aria-label="Крупные траты"
+              aria-current={page === "large" ? "page" : undefined}
+              onClick={() => navigate("large")}
+            >
+              Крупные
+            </button>
+            <button
+              type="button"
+              aria-current={page === "categories" ? "page" : undefined}
+              onClick={() => navigate("categories")}
+            >
+              Категории
+            </button>
+            <button
+              type="button"
+              className="mobile-sync"
+              aria-label={statusLabel}
+              onClick={openAccount}
+            >
+              {statusLabel === "Синхронизировано" ? (
                 <CloudCheck aria-hidden="true" />
-                {statusLabel}
-              </button>
-            </div>
-          </details>
+              ) : (
+                <CloudOff aria-hidden="true" />
+              )}
+            </button>
+          </div>
         </header>
-        <main className="content">
+        <main className="content" ref={contentRef}>
           {storageError && (
             <p className="error" role="alert">
               {storageError}
@@ -535,27 +547,7 @@ export function App() {
               {syncError}
             </p>
           )}
-          {page === "record" || addingLarge || editing ? (
-            <ExpenseForm
-              key={editing?.original.id ?? scope}
-              draft={editing?.draft ?? drafts[scope]}
-              large={editing ? !!editing.original.large : addingLarge}
-              onBudget={(forMonth) => {
-                setMonth(forMonth);
-                navigate("budget");
-              }}
-              original={editing?.original}
-              snapshot={journal.working}
-              titleRef={titleRef}
-              onDraft={updateDraft}
-              onSave={save}
-              onDelete={remove}
-              onCancel={() => {
-                setEditing(undefined);
-                setAddingLarge(false);
-              }}
-            />
-          ) : page === "categories" ? (
+          {page === "categories" ? (
             <CategoryManager categories={journal.working.categories} onChange={categoryChange} />
           ) : page === "budget" ? (
             <Budgets
@@ -563,7 +555,10 @@ export function App() {
               month={month}
               onMonth={setMonth}
               onWrite={budgetChange}
+              onBack={() => navigate("overview")}
             />
+          ) : page === "record" || (page === "overview" && editing) ? (
+            expenseForm()
           ) : (
             <Overview
               snapshot={journal.working}
@@ -571,7 +566,9 @@ export function App() {
               onMonth={setMonth}
               onEdit={edit}
               large={page === "large"}
-              onRecord={page === "large" ? recordLarge : record}
+              onRecord={record}
+              onBudget={() => navigate("budget")}
+              entry={page === "large" ? expenseForm(true) : undefined}
             />
           )}
           <div className={notice ? "notice" : ""} role="status">

@@ -1,4 +1,3 @@
-import { formatMoney } from "./model.ts";
 import type { Budget, Snapshot } from "./model.ts";
 
 export function recurringAmount(budget: Budget, month: string) {
@@ -36,18 +35,22 @@ export function monthBudgets(snapshot: Snapshot, month: string) {
     .sort((a, b) => a.budget.name.localeCompare(b.budget.name, "ru"));
 }
 
-export function exceededHardBudget(proposed: Snapshot, previous: Snapshot) {
-  if (!Object.values(proposed.budgets).some((budget) => budget.kind === "hard")) return;
-  const before = totalsByMonth(previous);
-  for (const [month, spent] of totalsByMonth(proposed)) {
-    if (spent <= (before.get(month) ?? 0n)) continue;
-    const limit = monthBudgets(proposed, month).find(
-      ({ budget, amount }) => budget.kind === "hard" && spent > amount,
-    );
-    if (limit) return { ...limit, month, spent };
+export function dailySpending(snapshot: Snapshot, day: string) {
+  const month = day.slice(0, 7);
+  let spent = 0n;
+  let beforeToday = 0n;
+  for (const expense of Object.values(snapshot.expenses)) {
+    if (expense.large || expense.spentOn.slice(0, 7) !== month) continue;
+    if (expense.spentOn === day) spent += BigInt(expense.amountKopecks);
+    if (expense.spentOn < day) beforeToday += BigInt(expense.amountKopecks);
   }
-}
-
-export function hardBudgetMessage(limit: NonNullable<ReturnType<typeof exceededHardBudget>>) {
-  return `Строгий лимит «${limit.budget.name}» превышен на ${formatMoney(limit.spent - limit.amount)}`;
+  const limits = monthBudgets(snapshot, month);
+  const end = new Date(day + "T12:00:00Z");
+  end.setUTCMonth(end.getUTCMonth() + 1, 0);
+  const daysLeft = BigInt(end.getUTCDate() - Number(day.slice(-2)) + 1);
+  const guides = limits.map(({ budget, amount }) => ({
+    budget,
+    guide: (amount > beforeToday ? amount - beforeToday : 0n) / daysLeft,
+  }));
+  return { spent, guides };
 }

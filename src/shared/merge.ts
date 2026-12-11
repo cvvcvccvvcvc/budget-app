@@ -55,5 +55,5 @@ export function mergeSnapshots(base: Snapshot, local: Snapshot, remote: Snapshot
     sameBudget,
     (id, value) => conflicts.push({ kind: "budgets", id, remote: value }),
   );
-  return { snapshot: { schemaVersion: 2 as const, expenses, categories, budgets }, conflicts };
+  return { snapshot: { schemaVersion: 3 as const, expenses, categories, budgets }, conflicts };
 }

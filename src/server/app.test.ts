@@ -62,7 +62,7 @@ test("session, origin, CAS and durable retry survive reopening the database", as
         },
       },
     };
-    const push = (payload: unknown, colors = false, journalV2 = false) =>
+    const push = (payload: unknown, colors = false, version?: "2" | "3") =>
       app.inject({
         method: "PUT",
         url: "/api/sync",
@@ -72,7 +72,7 @@ test("session, origin, CAS and durable retry survive reopening the database", as
           origin,
           "content-type": "application/json",
           ...(colors ? { [categoryColorHeader]: "1" } : {}),
-          ...(journalV2 ? { [journalVersionHeader]: "2" } : {}),
+          ...(version ? { [journalVersionHeader]: version } : {}),
         },
       });
 
@@ -157,7 +157,6 @@ test("session, origin, CAS and durable retry survive reopening the database", as
       [budgetId]: {
         id: budgetId,
         name: "Строгий",
-        kind: "hard",
         hue: 8,
         defaults: {},
         months: { [everyday.spentOn.slice(0, 7)]: 20_000 },
@@ -176,7 +175,7 @@ test("session, origin, CAS and durable retry survive reopening the database", as
         },
       },
     };
-    const savedSeparate = await push(separate, true, true);
+    const savedSeparate = await push(separate, true, "3");
     assert.equal(savedSeparate.statusCode, 200);
     assert.equal(headSchema.parse(savedSeparate.json()).snapshot.expenses[largeId].large, true);
     const overBudget = {
@@ -188,11 +187,11 @@ test("session, origin, CAS and durable retry survive reopening the database", as
         expenses: { ...separate.snapshot.expenses, [id]: { ...everyday, amountKopecks: 20_001 } },
       },
     };
-    assert.deepEqual((await push(overBudget, true, true)).json(), { error: "hard-budget" });
+    assert.equal((await push(overBudget, true, "3")).statusCode, 200);
     const v1 = {
       ...fresh,
       requestId: randomUUID(),
-      baseRevision: 6,
+      baseRevision: 7,
       snapshot: {
         schemaVersion: 1,
         categories: fresh.snapshot.categories,
@@ -205,9 +204,43 @@ test("session, origin, CAS and durable retry survive reopening the database", as
     assert.deepEqual(Object.keys(oldReply.json().snapshot.expenses), [id]);
     await app.close();
     app = await makeApp(config);
-    const expandedReply = headSchema.parse((await push(v1, true, true)).json());
+    const expandedReply = headSchema.parse((await push(v1, true, "3")).json());
     assert.equal(expandedReply.snapshot.expenses[largeId].large, true);
     assert.deepEqual(expandedReply.snapshot.budgets, limits);
+    const blank = {
+      generation: head.generation,
+      requestId: randomUUID(),
+      baseRevision: 8,
+      snapshot: {
+        ...expandedReply.snapshot,
+        expenses: { ...expandedReply.snapshot.expenses, [id]: { ...everyday, title: "" } },
+      },
+    };
+    assert.equal((await push(blank, true, "3")).statusCode, 200);
+    const old = await app.inject({
+      url: "/api/sync",
+      headers: { cookie, [journalVersionHeader]: "2" },
+    });
+    const v2 = old.json().snapshot;
+    assert.equal(v2.expenses[id].title, "Без описания");
+    assert.equal(v2.budgets[budgetId].kind, "soft");
+    const legacyEdit = {
+      ...blank,
+      requestId: randomUUID(),
+      baseRevision: 9,
+      snapshot: {
+        ...v2,
+        expenses: { ...v2.expenses, [id]: { ...v2.expenses[id], amountKopecks: 21_000 } },
+      },
+    };
+    assert.equal((await push(legacyEdit, true, "2")).statusCode, 200);
+    await app.close();
+    app = await makeApp(config);
+    const replay = headSchema.parse((await push(legacyEdit, true, "3")).json());
+    assert.equal(replay.snapshot.expenses[id].title, "");
+    assert.equal(replay.snapshot.expenses[id].amountKopecks, 21_000);
+    assert.deepEqual(replay.snapshot.budgets, limits);
+
     assert.equal(
       (await app.inject({ url: "/api/session", method: "DELETE", headers: { cookie, origin } }))
         .statusCode,

@@ -1,20 +1,22 @@
 import { z } from "zod";
 
 export const idSchema = z.uuid();
-export const titleSchema = z.string().trim().min(1).max(200);
+export const descriptionSchema = z.string().trim().max(200);
+export const legacyExpenseTitle = "Без описания";
 export const categoryNameSchema = z.string().trim().min(1).max(80);
 export const dateSchema = z.iso.date();
 
 const everydayExpenseSchema = z.strictObject({
   id: idSchema,
-  title: titleSchema,
+  title: descriptionSchema.min(1),
   amountKopecks: z.number().int().positive(),
   spentOn: dateSchema,
   categoryId: idSchema.nullable(),
   createdAt: z.iso.datetime(),
 });
 
-export const expenseSchema = everydayExpenseSchema.extend({ large: z.literal(true).optional() });
+const versionTwoExpenseSchema = everydayExpenseSchema.extend({ large: z.literal(true).optional() });
+export const expenseSchema = versionTwoExpenseSchema.extend({ title: descriptionSchema });
 
 export const hueSchema = z.number().int().min(0).max(359);
 export const categorySchema = z.strictObject({
@@ -26,7 +28,7 @@ export const categorySchema = z.strictObject({
 
 const monthSchema = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/u);
 const budgetAmount = z.number().int().nonnegative();
-export const budgetSchema = z.strictObject({
+const legacyBudgetSchema = z.strictObject({
   id: idSchema,
   name: categoryNameSchema,
   kind: z.enum(["soft", "hard"]),
@@ -35,21 +37,32 @@ export const budgetSchema = z.strictObject({
   months: z.record(monthSchema, budgetAmount),
 });
 
+export const budgetSchema = legacyBudgetSchema.omit({ kind: true });
+
 const categoriesSchema = z.record(idSchema, categorySchema);
 const legacySnapshotSchema = z.strictObject({
   schemaVersion: z.literal(1),
   expenses: z.record(idSchema, everydayExpenseSchema),
   categories: categoriesSchema,
 });
-const currentSnapshotSchema = z.strictObject({
+const versionTwoSnapshotSchema = z.strictObject({
   schemaVersion: z.literal(2),
-  expenses: z.record(idSchema, expenseSchema),
+  expenses: z.record(idSchema, versionTwoExpenseSchema),
   categories: categoriesSchema,
-  budgets: z.record(idSchema, budgetSchema),
+  budgets: z.record(idSchema, legacyBudgetSchema),
 });
 
+const currentSnapshotSchema = versionTwoSnapshotSchema.extend({
+  schemaVersion: z.literal(3),
+  expenses: z.record(idSchema, expenseSchema),
+  budgets: z.record(idSchema, budgetSchema),
+});
 const wireSnapshotSchema = z
-  .discriminatedUnion("schemaVersion", [legacySnapshotSchema, currentSnapshotSchema])
+  .discriminatedUnion("schemaVersion", [
+    legacySnapshotSchema,
+    versionTwoSnapshotSchema,
+    currentSnapshotSchema,
+  ])
   .refine(
     ({ expenses, categories, ...snapshot }) =>
       Object.entries(expenses).every(
@@ -69,8 +82,32 @@ export type Budget = z.infer<typeof budgetSchema>;
 export type Snapshot = z.infer<typeof currentSnapshotSchema>;
 export type WireSnapshot = z.infer<typeof wireSnapshotSchema>;
 
+type LegacyBudget = z.infer<typeof legacyBudgetSchema>;
+
+export function upgradeBudgets(
+  budgets: Record<string, Budget | LegacyBudget>,
+): Snapshot["budgets"] {
+  return Object.fromEntries(
+    Object.entries(budgets).map(([id, budget]) => [
+      id,
+      budgetSchema.parse({
+        id,
+        name: budget.name,
+        hue: budget.hue,
+        defaults: budget.defaults,
+        months: budget.months,
+      }),
+    ]),
+  );
+}
+
 export function upgradeSnapshot(snapshot: WireSnapshot): Snapshot {
-  return snapshot.schemaVersion === 2 ? snapshot : { ...snapshot, schemaVersion: 2, budgets: {} };
+  if (snapshot.schemaVersion === 3) return snapshot;
+  return {
+    ...snapshot,
+    schemaVersion: 3,
+    budgets: snapshot.schemaVersion === 2 ? upgradeBudgets(snapshot.budgets) : {},
+  };
 }
 
 export const snapshotSchema = wireSnapshotSchema.transform(upgradeSnapshot);
@@ -91,7 +128,7 @@ export type Push = z.infer<typeof pushSchema>;
 export const journalVersionHeader = "x-budget-journal-version";
 
 export const emptySnapshot = (): Snapshot => ({
-  schemaVersion: 2,
+  schemaVersion: 3,
   expenses: {},
   categories: {},
   budgets: {},
@@ -104,6 +141,20 @@ export function parseMoney(input: string, allowZero = false): number | undefined
   if (rubles.length > 14) return;
   const kopecks = Number(rubles) * 100 + Number((match[2] ?? "").padEnd(2, "0"));
   if (Number.isSafeInteger(kopecks) && (kopecks > 0 || allowZero)) return kopecks;
+}
+
+export function parseExpenseAmount(input: string): number | undefined {
+  const tokens = input.split(/([+\-−])/u);
+  const first = parseMoney(tokens[0], true);
+  if (first === undefined) return;
+  let amount = BigInt(first);
+  for (let index = 1; index < tokens.length; index += 2) {
+    const operand = parseMoney(tokens[index + 1], true);
+    if (operand === undefined) return;
+    if (tokens[index] === "+") amount += BigInt(operand);
+    else amount -= BigInt(operand);
+  }
+  if (amount > 0n && amount <= BigInt(Number.MAX_SAFE_INTEGER)) return Number(amount);
 }
 
 const rubles = new Intl.NumberFormat("ru-RU");
@@ -186,7 +237,6 @@ export function sameBudget(a?: Budget, b?: Budget) {
       !!b &&
       a.id === b.id &&
       a.name === b.name &&
-      a.kind === b.kind &&
       a.hue === b.hue &&
       sameCollection(a.defaults, b.defaults, Object.is) &&
       sameCollection(a.months, b.months, Object.is))
@@ -220,6 +270,24 @@ export function withCategoryHues(snapshot: Snapshot, hues: Record<string, number
       categories[id] = { ...categories[id], hue };
   }
   return { ...snapshot, categories };
+}
+
+export function restoreBlankDescriptions(
+  snapshot: Snapshot,
+  source: Snapshot,
+  projection = snapshot,
+) {
+  const expenses = { ...snapshot.expenses };
+  for (const [id, expense] of Object.entries(expenses)) {
+    if (
+      expense.title === legacyExpenseTitle &&
+      projection.expenses[id]?.title === legacyExpenseTitle &&
+      source.expenses[id]?.title === ""
+    ) {
+      expenses[id] = { ...expense, title: "" };
+    }
+  }
+  return { ...snapshot, expenses };
 }
 
 export function summarize(snapshot: Snapshot, month: string, large = false) {

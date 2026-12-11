@@ -5,13 +5,13 @@ import {
   hasNewFutureDate,
   headSchema,
   journalVersionHeader,
+  restoreBlankDescriptions,
   pushSchema,
   upgradeSnapshot,
   missingCategoryHues,
   sameSnapshot,
   withCategoryHues,
 } from "../../shared/model.ts";
-import { exceededHardBudget, hardBudgetMessage } from "../../shared/budget.ts";
 import type { Conflict } from "../../shared/merge.ts";
 import type { Head, Push } from "../../shared/model.ts";
 import { change, isDirty, JournalError, read, wipeLocal } from "./journal.ts";
@@ -24,7 +24,7 @@ function request(path: string, options?: RequestInit) {
   const headers = new Headers(options?.headers);
   if (path === "/api/sync") {
     headers.set(categoryColorHeader, "1");
-    headers.set(journalVersionHeader, "2");
+    headers.set(journalVersionHeader, "3");
   }
   return fetch(path, { ...options, headers, signal: AbortSignal.timeout(12_000) });
 }
@@ -49,7 +49,14 @@ function acceptHead(journal: Awaited<ReturnType<typeof read>>, head: Head) {
     (head.revision === journal.base.revision && !journal.legacyBase)
   )
     return;
-  const merged = mergeSnapshots(journal.base.snapshot, journal.working, head.snapshot);
+  const base = journal.base.snapshot;
+  const merged = journal.legacyBase
+    ? mergeSnapshots(
+        restoreBlankDescriptions(base, head.snapshot),
+        restoreBlankDescriptions(journal.working, head.snapshot, base),
+        head.snapshot,
+      )
+    : mergeSnapshots(base, journal.working, head.snapshot);
   journal.working = merged.snapshot;
   journal.conflicts = merged.conflicts;
   journal.base = head;
@@ -98,13 +105,21 @@ async function syncOnce(): Promise<SyncStatus> {
         if (!current.trusted || current.pending?.id !== id) return false;
         current.pending = null;
         if (response.ok) {
-          const sent = upgradeSnapshot(pushSchema.parse(JSON.parse(body)).snapshot);
+          const wire = pushSchema.parse(JSON.parse(body)).snapshot;
+          const sent = upgradeSnapshot(wire);
           const normalizedSent = withCategoryHues(sent, missingCategoryHues(sent, head.snapshot));
           const working = withCategoryHues(
             current.working,
             missingCategoryHues(current.working, head.snapshot),
           );
-          const merged = mergeSnapshots(normalizedSent, working, head.snapshot);
+          const merged =
+            wire.schemaVersion < 3
+              ? mergeSnapshots(
+                  restoreBlankDescriptions(normalizedSent, head.snapshot),
+                  restoreBlankDescriptions(working, head.snapshot, sent),
+                  head.snapshot,
+                )
+              : mergeSnapshots(normalizedSent, working, head.snapshot);
           current.working = merged.snapshot;
           current.conflicts = merged.conflicts;
           current.base = head;
@@ -134,15 +149,6 @@ async function syncOnce(): Promise<SyncStatus> {
         if (hasNewFutureDate(current.working, current.base.snapshot)) {
           throw new SyncProtocolError(
             "Чтобы синхронизировать журнал, исправьте даты будущих покупок в обзоре",
-          );
-        }
-        const limit = exceededHardBudget(current.working, current.base.snapshot);
-        if (limit) {
-          throw new SyncProtocolError(
-            hardBudgetMessage(limit) +
-              " · " +
-              limit.month +
-              ". Офлайн-записи сохранены. Сверьте траты или лимит, чтобы завершить обмен.",
           );
         }
         const id = crypto.randomUUID();

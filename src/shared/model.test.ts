@@ -6,11 +6,12 @@ import {
   journalDate,
   formatMoney,
   parseMoney,
+  parseExpenseAmount,
   snapshotSchema,
   summarize,
 } from "./model.ts";
 import type { Expense } from "./model.ts";
-import { budgetAmount, exceededHardBudget, ordinaryTotal } from "./budget.ts";
+import { budgetAmount, dailySpending, ordinaryTotal } from "./budget.ts";
 import { mergeSnapshots } from "./merge.ts";
 
 function purchase(title: string, amountKopecks: number, spentOn = "2026-11-30"): Expense {
@@ -86,7 +87,6 @@ test("per-month limits, recurring amounts and large expenses stay independent", 
   const budget = {
     id,
     name: "Лимит",
-    kind: "hard" as const,
     hue: 8,
     months: { "2026-12": 60_000 },
     defaults: { "2027-01": 90_000, "2027-03": null },
@@ -102,13 +102,38 @@ test("per-month limits, recurring amounts and large expenses stay independent", 
   assert.equal(budgetAmount(budget, "2027-03"), undefined);
   assert.equal(ordinaryTotal(snapshot, "2026-12"), 60_000n);
   assert.equal(summarize(snapshot, "2026-12", true).total, 20_000_000n);
-  assert.equal(exceededHardBudget(snapshot, emptySnapshot()), undefined);
-  const extra = { ...ordinary, amountKopecks: 60_001 };
-  const increase = { ...snapshot, expenses: { ...snapshot.expenses, [extra.id]: extra } };
-  assert.equal(exceededHardBudget(increase, snapshot)?.month, "2026-12");
-  assert.equal(exceededHardBudget(snapshot, increase), undefined);
-  assert.equal(
-    exceededHardBudget({ ...increase, budgets: { [id]: { ...budget, kind: "soft" } } }, snapshot),
-    undefined,
-  );
+  const yesterday = purchase("Вчера", 11_000, "2026-12-09");
+  const secondId = randomUUID();
+  snapshot.expenses[yesterday.id] = yesterday;
+  snapshot.budgets[secondId] = {
+    ...budget,
+    id: secondId,
+    name: "Другой",
+    months: { "2026-12": 88_000 },
+  };
+  const day = dailySpending(snapshot, "2026-12-10");
+  assert.equal(day.spent, 60_000n);
+  assert.deepEqual(Object.fromEntries(day.guides.map(({ budget, guide }) => [budget.id, guide])), {
+    [id]: 49_000n / 22n,
+    [secondId]: 3500n,
+  });
+});
+
+test("expense arithmetic uses exact kopecks and requires a positive total", () => {
+  assert.equal(parseExpenseAmount("12,10 + 3.75 − 1,20"), 1465);
+  assert.equal(parseExpenseAmount("2−3+3"), 200);
+  assert.equal(parseExpenseAmount("90071992547409,91+1-1"), Number.MAX_SAFE_INTEGER);
+  for (const expression of [
+    "",
+    "12+",
+    "12+-3",
+    "+5",
+    "2-2",
+    "1−2",
+    "1*2",
+    "2,123",
+    "90071992547409,91+1",
+  ]) {
+    assert.equal(parseExpenseAmount(expression), undefined, expression);
+  }
 });

@@ -2,18 +2,24 @@ import { useState } from "react";
 import type { CSSProperties, FormEvent } from "react";
 import {
   budgetAmount,
+  dailySpending,
   monthBudgets,
   ordinaryTotal,
   recurringAmount,
 } from "../../../shared/budget.ts";
-import { categoryNameSchema, formatMoney, moneyInput, parseMoney } from "../../../shared/model.ts";
-import type { Budget, Expense, Snapshot } from "../../../shared/model.ts";
+import {
+  categoryNameSchema,
+  formatMoney,
+  journalDate,
+  moneyInput,
+  parseMoney,
+} from "../../../shared/model.ts";
+import type { Budget, Snapshot } from "../../../shared/model.ts";
 import { MonthPicker, monthLabel } from "../../app/MonthPicker.tsx";
 import { Dialog } from "../../app/Dialog.tsx";
 import { CategoryDot, hueColor, Palette } from "../categories/Categories.tsx";
 
-const labels = { soft: "Мягкий", hard: "Строгий" };
-const hues = { soft: 210, hard: 8 };
+const defaultHue = 225;
 
 function Remaining({ value }: { value: bigint }) {
   const exceeded = value < 0n;
@@ -24,69 +30,62 @@ function Remaining({ value }: { value: bigint }) {
   );
 }
 
-export function BudgetRemaining({
+export function DailySpending({ snapshot }: { snapshot: Snapshot }) {
+  const { spent, guides } = dailySpending(snapshot, journalDate());
+  return (
+    <section className="card daily-spending" aria-label="Расходы сегодня">
+      <div>
+        <span>Потрачено сегодня</span>
+        <b>{formatMoney(spent)}</b>
+      </div>
+      <div>
+        <span>Ориентир на день</span>
+        {guides.length ? (
+          <ul>
+            {guides.map(({ budget, guide }) => (
+              <li className="line" key={budget.id}>
+                <span>
+                  <CategoryDot hue={budget.hue} /> {budget.name}
+                </span>
+                <b>{formatMoney(guide)}</b>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <b>—</b>
+        )}
+      </div>
+    </section>
+  );
+}
+
+export function MonthRemaining({
   snapshot,
   month,
-  amount,
-  original,
   onBudget,
 }: {
   snapshot: Snapshot;
   month: string;
-  amount?: number;
-  original?: Expense;
   onBudget: () => void;
 }) {
   const limits = monthBudgets(snapshot, month);
   const spent = ordinaryTotal(snapshot, month);
-  const current = original && snapshot.expenses[original.id];
-  const replaced =
-    current && !current.large && current.spentOn.startsWith(month)
-      ? BigInt(current.amountKopecks)
-      : 0n;
-  const projected = amount === undefined ? spent : spent - replaced + BigInt(amount);
-
   return (
-    <section className="budget-remaining" aria-label="Остаток бюджета">
-      <div className="balance-heading">
-        <h2>
-          {limits.length ? (
-            <button type="button" onClick={onBudget}>
-              Остаток бюджета
-            </button>
-          ) : (
-            "Остаток бюджета"
-          )}
-        </h2>
-        <span>{monthLabel(month)}</span>
-      </div>
-      {!limits.length && (
+    <section className="card month-budget" aria-label="Бюджет месяца">
+      <div className="line">
+        <h2>Бюджет месяца</h2>
         <button type="button" className="plain budget-link" onClick={onBudget}>
-          Задать лимит
+          {limits.length ? "Настроить" : "Задать бюджет"}
         </button>
-      )}
+      </div>
       {!!limits.length && (
         <ul>
-          {limits.map(({ budget, amount: limit }) => (
-            <li key={budget.id}>
-              <span className="balance-label">
+          {limits.map(({ budget, amount }) => (
+            <li className="line" key={budget.id}>
+              <span>
                 <CategoryDot hue={budget.hue} /> {budget.name}
               </span>
-              <span className={spent > limit ? "balance-value budget-exceeded" : "balance-value"}>
-                <b>{formatMoney(spent > limit ? spent - limit : limit - spent)}</b>
-                <small>{spent > limit ? "перерасход" : "осталось"}</small>
-              </span>
-              {projected !== spent && (
-                <small className={projected > limit ? "budget-exceeded" : undefined}>
-                  {projected > limit && projected > spent && budget.kind === "hard" ? (
-                    "Сохранение превысит строгий лимит"
-                  ) : (
-                    <>
-                      После покупки · <Remaining value={limit - projected} />
-                    </>
-                  )}
-                </small>
-              )}
+              <Remaining value={amount - spent} />
             </li>
           ))}
         </ul>
@@ -107,7 +106,6 @@ function BudgetEditor({
   onClose: () => void;
 }) {
   const [name, setName] = useState(budget?.name ?? "");
-  const [kind, setKind] = useState<Budget["kind"]>(budget?.kind ?? "soft");
   const [hue, setHue] = useState(budget?.hue);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [confirm, setConfirm] = useState(false);
@@ -121,7 +119,7 @@ function BudgetEditor({
   );
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const selectedHue = hue ?? hues[kind];
+  const selectedHue = hue ?? defaultHue;
 
   async function write(next?: Budget) {
     if (busy) return;
@@ -140,7 +138,7 @@ function BudgetEditor({
 
   function submit(event: FormEvent) {
     event.preventDefault();
-    const validated = categoryNameSchema.safeParse(name.trim() || labels[kind]);
+    const validated = categoryNameSchema.safeParse(name);
     const oneMonth = parseMoney(monthly, true);
     const repeated = parseMoney(recurring, true);
     if (
@@ -163,7 +161,6 @@ function BudgetEditor({
     void write({
       id: budget?.id ?? crypto.randomUUID(),
       name: validated.data,
-      kind,
       hue: selectedHue,
       defaults,
       months,
@@ -188,22 +185,7 @@ function BudgetEditor({
       <div className="budget-fields">
         <label className="field">
           Название
-          <input
-            value={name}
-            onChange={(event) => setName(event.target.value)}
-            placeholder={labels[kind]}
-            maxLength={80}
-          />
-        </label>
-        <label className="field">
-          Тип лимита
-          <select
-            value={kind}
-            onChange={(event) => setKind(event.target.value === "hard" ? "hard" : "soft")}
-          >
-            <option value="soft">Мягкий</option>
-            <option value="hard">Строгий</option>
-          </select>
+          <input value={name} onChange={(event) => setName(event.target.value)} maxLength={80} />
         </label>
         <label className="field">
           На этот месяц, ₽
@@ -272,10 +254,12 @@ export function Budgets({
   month,
   onMonth,
   onWrite,
+  onBack,
 }: {
   snapshot: Snapshot;
   month: string;
   onMonth: (month: string) => void;
+  onBack: () => void;
   onWrite: (budget: Budget | undefined, previous?: Budget) => Promise<void>;
 }) {
   const [editing, setEditing] = useState<Budget | "new">();
@@ -285,7 +269,12 @@ export function Budgets({
   );
   return (
     <section className="overview" aria-labelledby="budget-title">
-      <h1 id="budget-title">Бюджет</h1>
+      <div className="line section-title">
+        <h1 id="budget-title">Бюджет</h1>
+        <button type="button" className="secondary" onClick={onBack}>
+          К обзору
+        </button>
+      </div>
       <div className="card total-card">
         <MonthPicker
           month={month}
@@ -318,8 +307,7 @@ export function Budgets({
               </div>
               <div className="line budget-limit-meta">
                 <small>
-                  {labels[budget.kind]}
-                  {Object.hasOwn(budget.months, month) ? " · на этот месяц" : ""}
+                  {Object.hasOwn(budget.months, month) ? "На этот месяц" : "По умолчанию"}
                 </small>
                 <b>{limit === undefined ? "Сумма не задана" : formatMoney(limit)}</b>
               </div>

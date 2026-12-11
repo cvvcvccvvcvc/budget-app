@@ -8,8 +8,10 @@ import {
   missingCategoryHues,
   withCategoryHues,
   upgradeSnapshot,
+  upgradeBudgets,
+  snapshotSchema,
+  legacyExpenseTitle,
 } from "../shared/model.ts";
-import { exceededHardBudget } from "../shared/budget.ts";
 import type { Head, Push, Snapshot } from "../shared/model.ts";
 
 function transaction<T>(db: DatabaseSync, run: () => T): T {
@@ -30,8 +32,13 @@ export function openStore(path: string) {
     db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA busy_timeout = 5000");
     transaction(db, () => {
       const currentVersion = db.prepare("PRAGMA user_version").get()?.user_version;
-      if (currentVersion === 3) return;
-      if (currentVersion !== 0 && currentVersion !== 1 && currentVersion !== 2)
+      if (currentVersion === 4) return;
+      if (
+        currentVersion !== 0 &&
+        currentVersion !== 1 &&
+        currentVersion !== 2 &&
+        currentVersion !== 3
+      )
         throw new Error("Unsupported SQLite schema");
       if (currentVersion === 0) {
         db.exec(readFileSync(new URL("../../migrations/001_initial.sql", import.meta.url), "utf8"));
@@ -44,13 +51,27 @@ export function openStore(path: string) {
         db.exec(
           readFileSync(new URL("../../migrations/002_category_hues.sql", import.meta.url), "utf8"),
         );
+      if (currentVersion < 3)
+        db.exec(
+          readFileSync(
+            new URL("../../migrations/003_preserved_journal.sql", import.meta.url),
+            "utf8",
+          ),
+        );
+      if (currentVersion !== 0) {
+        const row = db.prepare("SELECT snapshot FROM sync_state WHERE singleton = 1").get();
+        if (typeof row?.snapshot !== "string") throw new Error("Missing journal");
+        const snapshot = snapshotSchema.parse(JSON.parse(row.snapshot));
+        db.prepare(
+          "UPDATE sync_state SET revision = revision + 1, snapshot = ? WHERE singleton = 1",
+        ).run(JSON.stringify(snapshot));
+      }
       db.exec(
         readFileSync(
-          new URL("../../migrations/003_preserved_journal.sql", import.meta.url),
+          new URL("../../migrations/004_optional_descriptions.sql", import.meta.url),
           "utf8",
         ),
       );
-      db.exec("PRAGMA user_version = 3");
     });
   } catch (error) {
     db.close();
@@ -65,13 +86,13 @@ export function openStore(path: string) {
     return headSchema.parse({ ...row, snapshot: JSON.parse(row.snapshot) });
   }
 
-  type Extensions = Pick<Snapshot, "expenses" | "budgets">;
+  type Extensions = { expenses: Snapshot["expenses"]; budgets?: Snapshot["budgets"] };
   function extend(snapshot: Snapshot, extra: Extensions | null): Snapshot {
     return extra
       ? {
           ...snapshot,
           expenses: { ...snapshot.expenses, ...extra.expenses },
-          budgets: extra.budgets,
+          budgets: extra.budgets ? upgradeBudgets(extra.budgets) : snapshot.budgets,
         }
       : snapshot;
   }
@@ -128,12 +149,17 @@ export function openStore(path: string) {
           extra = { expenses, budgets: current.snapshot.budgets };
         }
       }
+      if (request.snapshot.schemaVersion < 3) {
+        for (const [id, expense] of Object.entries(submitted.expenses)) {
+          if (expense.title === legacyExpenseTitle && current.snapshot.expenses[id]?.title === "") {
+            extra ??= { expenses: {} };
+            extra.expenses[id] = { ...expense, title: "" };
+          }
+        }
+      }
       const candidate = extend(submitted, extra);
       if (hasNewFutureDate(candidate, current.snapshot)) {
         return { status: 422 as const, body: { error: "future-expense-date" } };
-      }
-      if (exceededHardBudget(candidate, current.snapshot)) {
-        return { status: 422 as const, body: { error: "hard-budget" } };
       }
       const revision = current.revision + 1;
       const preservedHues = missingCategoryHues(candidate, current.snapshot);

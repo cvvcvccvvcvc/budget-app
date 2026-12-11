@@ -1,19 +1,19 @@
 import { CalendarDays } from "lucide-react";
 import { useRef, useState } from "react";
-import type { FormEvent, RefObject } from "react";
+import type { FormEvent } from "react";
 import {
   formatMoney,
   journalDate,
   futureExpenseMessage,
-  parseMoney,
-  titleSchema,
+  parseExpenseAmount,
+  descriptionSchema,
   dateSchema,
 } from "../../../shared/model.ts";
 import type { Expense, Snapshot } from "../../../shared/model.ts";
 import { EditConflict, JournalError } from "../../data/journal.ts";
 import type { Draft } from "../../data/journal.ts";
 import { CategoryPicker } from "../categories/Categories.tsx";
-import { BudgetRemaining } from "../budgets/Budgets.tsx";
+import { DailySpending } from "../budgets/Budgets.tsx";
 import { Dialog } from "../../app/Dialog.tsx";
 
 const dateDisplay = new Intl.DateTimeFormat("ru-RU", {
@@ -29,8 +29,7 @@ export function ExpenseForm({
   snapshot,
   original,
   large,
-  onBudget,
-  titleRef,
+  inline = false,
   onDraft,
   onSave,
   onDelete,
@@ -40,8 +39,7 @@ export function ExpenseForm({
   snapshot: Snapshot;
   original?: Expense;
   large: boolean;
-  onBudget: (month: string) => void;
-  titleRef: RefObject<HTMLInputElement | null>;
+  inline?: boolean;
   onDraft: (draft: Draft) => void;
   onSave: (expense: Expense, original?: Expense) => Promise<void>;
   onDelete: (expense: Expense) => Promise<void>;
@@ -58,16 +56,24 @@ export function ExpenseForm({
   }>({});
   const [busy, setBusy] = useState(false);
   const locked = useRef(false);
+  const descriptionRef = useRef<HTMLInputElement>(null);
   const amountRef = useRef<HTMLInputElement>(null);
   const dateRef = useRef<HTMLInputElement>(null);
   const now = new Date();
   const today = journalDate(0, now);
-  const dateMonth = (dateSchema.safeParse(draft.date).success ? draft.date : today).slice(0, 7);
   const selected =
     !original && draft.categoryId && snapshot.categories[draft.categoryId]?.archived
       ? null
       : draft.categoryId;
   const validDate = dateSchema.safeParse(draft.date);
+  const amount = parseExpenseAmount(draft.amount);
+
+  function addOperator(operator: "+" | "−") {
+    const value = draft.amount.trimEnd().replace(/[+\-−]$/u, "");
+    if (value.trim()) onDraft({ ...draft, amount: value + operator });
+    setErrors({ ...errors, amount: undefined });
+    amountRef.current?.focus();
+  }
 
   function pickDate(date: string) {
     setErrors({ ...errors, date: undefined });
@@ -76,21 +82,20 @@ export function ExpenseForm({
 
   async function save(event?: FormEvent, baseline?: Expense, restore = false) {
     event?.preventDefault();
-    const title = titleSchema.safeParse(draft.title);
-    const amount = parseMoney(draft.amount);
+    const title = descriptionSchema.safeParse(draft.title);
     const date = dateSchema.safeParse(draft.date);
     const inFuture = date.success && date.data > journalDate();
     const problems = {
-      title: title.success ? undefined : "Введите название покупки",
+      title: title.success ? undefined : "Описание должно быть не длиннее 200 символов",
       amount:
         amount === undefined
-          ? "Введите положительную сумму, до двух знаков после запятой"
+          ? "Введите сумму или выражение с + и −. Итог должен быть больше нуля."
           : undefined,
       date: inFuture ? futureExpenseMessage : date.success ? undefined : "Выберите дату покупки",
     };
     setErrors(problems);
     if (!title.success || amount === undefined || !date.success || inFuture) {
-      if (!title.success) titleRef.current?.focus();
+      if (!title.success) descriptionRef.current?.focus();
       else if (amount === undefined) amountRef.current?.focus();
       else dateRef.current?.focus();
       return;
@@ -105,7 +110,7 @@ export function ExpenseForm({
           title: title.data,
           amountKopecks: amount,
           spentOn: date.data,
-          categoryId: selected,
+          categoryId: separate ? (original?.categoryId ?? null) : selected,
           ...(separate ? { large: true as const } : {}),
           createdAt: original?.createdAt ?? new Date().toISOString(),
         },
@@ -148,17 +153,25 @@ export function ExpenseForm({
   }
 
   return (
-    <section aria-labelledby="entry-title">
-      <div className="line section-title">
-        <h1 id="entry-title">
-          {original ? "Изменить покупку" : large ? "Записать крупную трату" : "Записать трату"}
-        </h1>
-        {(original || large) && (
-          <button type="button" className="secondary" onClick={onCancel}>
-            Отмена
-          </button>
-        )}
-      </div>
+    <section
+      className={inline ? "inline-expense" : undefined}
+      aria-label={inline ? "Запись крупной траты" : undefined}
+      aria-labelledby={inline ? undefined : "entry-title"}
+    >
+      {(!inline || original) && (
+        <div className="line section-title">
+          {inline ? (
+            <h2>Изменить покупку</h2>
+          ) : (
+            <h1 id="entry-title">{original ? "Изменить покупку" : "Записать трату"}</h1>
+          )}
+          {original && (
+            <button type="button" className="secondary" onClick={onCancel}>
+              Отмена
+            </button>
+          )}
+        </div>
+      )}
       <div className="expense-layout">
         <form
           className="card entry expense-entry"
@@ -167,9 +180,9 @@ export function ExpenseForm({
         >
           <div className="expense-fields">
             <label className="field expense-name">
-              Что купили
+              Описание
               <input
-                ref={titleRef}
+                ref={descriptionRef}
                 value={draft.title}
                 maxLength={200}
                 autoComplete="off"
@@ -193,29 +206,52 @@ export function ExpenseForm({
                 </span>
               )}
             </label>
-            <label className="field expense-amount">
-              Сумма<span className="visually-hidden">, ₽</span>
-              <span className="money-field">
-                <input
-                  ref={amountRef}
-                  inputMode="decimal"
-                  maxLength={32}
-                  value={draft.amount}
-                  aria-invalid={!!errors.amount}
-                  aria-describedby={errors.amount ? "amount-error" : undefined}
-                  onChange={(event) => {
-                    setErrors({ ...errors, amount: undefined });
-                    onDraft({ ...draft, amount: event.target.value });
-                  }}
-                />
-                <span aria-hidden="true">₽</span>
-              </span>
-              {errors.amount && (
-                <span className="error" id="amount-error">
-                  {errors.amount}
+            <div className="expense-amount">
+              <label className="field">
+                Сумма<span className="visually-hidden">, ₽</span>
+                <span className="money-field">
+                  <input
+                    ref={amountRef}
+                    inputMode="decimal"
+                    maxLength={80}
+                    value={draft.amount}
+                    aria-invalid={!!errors.amount}
+                    aria-describedby={errors.amount ? "amount-error" : undefined}
+                    onChange={(event) => {
+                      setErrors({ ...errors, amount: undefined });
+                      onDraft({ ...draft, amount: event.target.value });
+                    }}
+                  />
+                  <span aria-hidden="true">₽</span>
                 </span>
-              )}
-            </label>
+                {errors.amount && (
+                  <span className="error" id="amount-error">
+                    {errors.amount}
+                  </span>
+                )}
+              </label>
+              <div className="amount-tools">
+                <button
+                  type="button"
+                  aria-label="Прибавить"
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => addOperator("+")}
+                >
+                  +
+                </button>
+                <button
+                  type="button"
+                  aria-label="Вычесть"
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => addOperator("−")}
+                >
+                  −
+                </button>
+                {amount !== undefined && /[+\-−]/u.test(draft.amount) && (
+                  <output>= {formatMoney(amount)}</output>
+                )}
+              </div>
+            </div>
             <fieldset className="date-field">
               <legend>Дата покупки</legend>
               <div className="date-line">
@@ -260,15 +296,14 @@ export function ExpenseForm({
               )}
             </fieldset>
           </div>
-          <CategoryPicker
-            categories={snapshot.categories}
-            selected={selected}
-            keepArchived={!!original}
-            onSelect={(id) => {
-              onDraft({ ...draft, categoryId: id });
-              if (!draft.amount) amountRef.current?.focus();
-            }}
-          />
+          {!separate && (
+            <CategoryPicker
+              categories={snapshot.categories}
+              selected={selected}
+              keepArchived={!!original}
+              onSelect={(id) => onDraft({ ...draft, categoryId: id })}
+            />
+          )}
           {original && (
             <label className="purchase-kind">
               <input
@@ -279,7 +314,6 @@ export function ExpenseForm({
               Крупная трата
             </label>
           )}
-          {separate && <p className="muted purchase-kind-note">Вне месячных лимитов</p>}
           <div className="entry-actions">
             <button className="primary save" disabled={busy} type="submit">
               Сохранить трату
@@ -291,15 +325,7 @@ export function ExpenseForm({
             )}
           </div>
         </form>
-        {!separate && (
-          <BudgetRemaining
-            snapshot={snapshot}
-            month={dateMonth}
-            amount={parseMoney(draft.amount)}
-            original={original}
-            onBudget={() => onBudget(dateMonth)}
-          />
-        )}
+        {!separate && <DailySpending snapshot={snapshot} />}
       </div>
       {original && (
         <button
@@ -313,7 +339,11 @@ export function ExpenseForm({
       {confirmDelete && original && (
         <Dialog title="Удалить покупку?" onClose={() => setConfirmDelete(false)}>
           <p>
-            {original.title} · {formatMoney(original.amountKopecks)}
+            {original.title ||
+              (original.large
+                ? "Крупная трата"
+                : (snapshot.categories[original.categoryId ?? ""]?.name ?? "Покупка"))}{" "}
+            · {formatMoney(original.amountKopecks)}
           </p>
           <div className="actions">
             <button type="button" className="secondary" onClick={() => setConfirmDelete(false)}>
@@ -334,7 +364,7 @@ export function ExpenseForm({
         <Dialog title="Покупка изменилась" onClose={() => setConflict(undefined)}>
           <p>
             {conflict.expense
-              ? `В журнале сейчас «${conflict.expense.title}», ${formatMoney(conflict.expense.amountKopecks)}, ${conflict.expense.spentOn}.`
+              ? `В журнале сейчас «${conflict.expense.title || "Без описания"}», ${formatMoney(conflict.expense.amountKopecks)}, ${conflict.expense.spentOn}.`
               : "Покупку удалили с другого устройства."}
           </p>
           <div className="actions">
