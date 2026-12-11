@@ -18,7 +18,7 @@ import {
   writeCategory,
   writeExpense,
 } from "../data/journal.ts";
-import type { Draft, Journal } from "../data/journal.ts";
+import type { BudgetDraft, Draft, Journal } from "../data/journal.ts";
 import {
   createSync,
   reconcileGenerations,
@@ -345,8 +345,12 @@ export function App() {
     syncAfterWrite();
   }
 
-  async function budgetChange(budget: Budget | undefined, previous?: Budget) {
-    await writeBudget(budget, previous);
+  async function budgetChange(
+    budget: Budget | undefined,
+    previous: Budget | undefined,
+    draft: BudgetDraft,
+  ) {
+    await writeBudget(budget, previous, draft);
     await refresh();
     syncAfterWrite();
   }
@@ -551,6 +555,7 @@ export function App() {
             <CategoryManager categories={journal.working.categories} onChange={categoryChange} />
           ) : page === "budget" ? (
             <Budgets
+              key={month}
               snapshot={journal.working}
               month={month}
               onMonth={setMonth}

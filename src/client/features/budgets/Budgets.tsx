@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { CSSProperties, FormEvent } from "react";
 import {
   budgetAmount,
@@ -16,6 +16,8 @@ import {
 } from "../../../shared/model.ts";
 import type { Budget, Snapshot } from "../../../shared/model.ts";
 import { MonthPicker, monthLabel } from "../../app/MonthPicker.tsx";
+import { clearBudgetDraft, readBudgetDraft, saveBudgetDraft } from "../../data/journal.ts";
+import type { BudgetDraft } from "../../data/journal.ts";
 import { Dialog } from "../../app/Dialog.tsx";
 import { CategoryDot, hueColor, Palette } from "../categories/Categories.tsx";
 
@@ -94,39 +96,50 @@ export function MonthRemaining({
   );
 }
 
+function newBudgetDraft(month: string, original?: Budget): BudgetDraft {
+  const monthly = original?.months[month];
+  const recurring = original && recurringAmount(original, month);
+  return {
+    id: crypto.randomUUID(),
+    month,
+    original,
+    name: original?.name ?? "",
+    hue: original?.hue ?? defaultHue,
+    monthly: monthly === undefined ? "" : moneyInput(monthly),
+    recurring: recurring === undefined ? "" : moneyInput(recurring),
+  };
+}
+
 function BudgetEditor({
-  budget,
-  month,
+  draft,
+  onDraft,
   onWrite,
   onClose,
+  onCancel,
 }: {
-  budget?: Budget;
-  month: string;
-  onWrite: (budget: Budget | undefined, previous?: Budget) => Promise<void>;
+  draft: BudgetDraft;
+  onDraft: (draft: BudgetDraft) => void;
+  onWrite: (
+    budget: Budget | undefined,
+    previous: Budget | undefined,
+    draft: BudgetDraft,
+  ) => Promise<void>;
   onClose: () => void;
+  onCancel: () => void;
 }) {
-  const [name, setName] = useState(budget?.name ?? "");
-  const [hue, setHue] = useState(budget?.hue);
+  const { original: budget, month, name, hue, monthly, recurring } = draft;
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [confirm, setConfirm] = useState(false);
   const previousRecurring = budget && recurringAmount(budget, month);
-  const previousMonthly = budget?.months[month];
-  const [monthly, setMonthly] = useState(
-    previousMonthly === undefined ? "" : moneyInput(previousMonthly),
-  );
-  const [recurring, setRecurring] = useState(
-    previousRecurring === undefined ? "" : moneyInput(previousRecurring),
-  );
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const selectedHue = hue ?? defaultHue;
 
   async function write(next?: Budget) {
     if (busy) return;
     setBusy(true);
     setError("");
     try {
-      await onWrite(next, budget);
+      await onWrite(next, budget, draft);
       onClose();
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Не удалось сохранить лимит");
@@ -159,9 +172,9 @@ function BudgetEditor({
       return;
     }
     void write({
-      id: budget?.id ?? crypto.randomUUID(),
+      id: budget?.id ?? draft.id,
       name: validated.data,
-      hue: selectedHue,
+      hue,
       defaults,
       months,
     });
@@ -178,20 +191,32 @@ function BudgetEditor({
           aria-expanded={paletteOpen}
           onClick={() => setPaletteOpen(!paletteOpen)}
         >
-          <CategoryDot hue={selectedHue} />
+          <CategoryDot hue={hue} />
         </button>
       </div>
-      {paletteOpen && <Palette hue={selectedHue} onHue={setHue} label="Оттенок лимита" />}
+      {paletteOpen && (
+        <Palette
+          hue={hue}
+          onHue={(value) => onDraft({ ...draft, hue: value })}
+          label="Оттенок лимита"
+        />
+      )}
       <div className="budget-fields">
         <label className="field">
           Название
-          <input value={name} onChange={(event) => setName(event.target.value)} maxLength={80} />
+          <input
+            value={name}
+            disabled={busy}
+            onChange={(event) => onDraft({ ...draft, name: event.target.value })}
+            maxLength={80}
+          />
         </label>
         <label className="field">
           На этот месяц, ₽
           <input
             value={monthly}
-            onChange={(event) => setMonthly(event.target.value)}
+            disabled={busy}
+            onChange={(event) => onDraft({ ...draft, monthly: event.target.value })}
             inputMode="decimal"
             maxLength={32}
             placeholder="По умолчанию"
@@ -201,7 +226,8 @@ function BudgetEditor({
           Каждый месяц, ₽
           <input
             value={recurring}
-            onChange={(event) => setRecurring(event.target.value)}
+            disabled={busy}
+            onChange={(event) => onDraft({ ...draft, recurring: event.target.value })}
             inputMode="decimal"
             maxLength={32}
             placeholder="Не задано"
@@ -220,7 +246,7 @@ function BudgetEditor({
             Удалить лимит
           </button>
         )}
-        <button type="button" className="secondary" onClick={onClose}>
+        <button type="button" className="secondary" onClick={onCancel}>
           Отмена
         </button>
         <button type="submit" className="primary" disabled={busy}>
@@ -260,9 +286,47 @@ export function Budgets({
   month: string;
   onMonth: (month: string) => void;
   onBack: () => void;
-  onWrite: (budget: Budget | undefined, previous?: Budget) => Promise<void>;
+  onWrite: (
+    budget: Budget | undefined,
+    previous: Budget | undefined,
+    draft: BudgetDraft,
+  ) => Promise<void>;
 }) {
-  const [editing, setEditing] = useState<Budget | "new">();
+  const [draft, setDraft] = useState<BudgetDraft>();
+  const [loaded, setLoaded] = useState(false);
+  const [draftError, setDraftError] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    void readBudgetDraft(month)
+      .then((value) => {
+        if (active) setDraft(value);
+      })
+      .catch(() => {
+        if (active) setDraftError("Не удалось открыть черновик бюджета");
+      })
+      .finally(() => {
+        if (active) setLoaded(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, [month]);
+
+  function updateDraft(value: BudgetDraft) {
+    setDraft(value);
+    setDraftError("");
+    void saveBudgetDraft(value).catch(() => setDraftError("Не удалось сохранить черновик бюджета"));
+  }
+
+  async function cancelDraft(value: BudgetDraft) {
+    try {
+      await clearBudgetDraft(value);
+      setDraft(undefined);
+    } catch {
+      setDraftError("Не удалось удалить черновик бюджета");
+    }
+  }
   const spent = ordinaryTotal(snapshot, month);
   const budgets = Object.values(snapshot.budgets).sort((a, b) =>
     a.name.localeCompare(b.name, "ru"),
@@ -276,13 +340,7 @@ export function Budgets({
         </button>
       </div>
       <div className="card total-card">
-        <MonthPicker
-          month={month}
-          onMonth={(next) => {
-            setEditing(undefined);
-            onMonth(next);
-          }}
-        />
+        <MonthPicker month={month} onMonth={onMonth} />
         <p>Потрачено за месяц</p>
         <strong className="total-amount">{formatMoney(spent)}</strong>
       </div>
@@ -300,7 +358,8 @@ export function Budgets({
                   type="button"
                   className="plain budget-link"
                   aria-label={`Изменить лимит «${budget.name}»`}
-                  onClick={() => setEditing(budget)}
+                  disabled={!loaded || !!draft}
+                  onClick={() => updateDraft(newBudgetDraft(month, budget))}
                 >
                   Изменить
                 </button>
@@ -329,24 +388,31 @@ export function Budgets({
             </article>
           );
         })}
-        {editing ? (
+        {draft ? (
           <BudgetEditor
-            key={editing === "new" ? "new" : editing.id}
-            budget={editing === "new" ? undefined : editing}
-            month={month}
+            key={draft.id}
+            draft={draft}
+            onDraft={updateDraft}
             onWrite={onWrite}
-            onClose={() => setEditing(undefined)}
+            onClose={() => setDraft(undefined)}
+            onCancel={() => void cancelDraft(draft)}
           />
         ) : (
           <button
             type="button"
             className={budgets.length ? "secondary" : "primary"}
-            onClick={() => setEditing("new")}
+            disabled={!loaded}
+            onClick={() => updateDraft(newBudgetDraft(month))}
           >
             Добавить лимит
           </button>
         )}
-        {!budgets.length && !editing && (
+        {draftError && (
+          <p className="error" role="alert">
+            {draftError}
+          </p>
+        )}
+        {!budgets.length && !draft && (
           <p className="muted">
             Установите лимит на {monthLabel(month)} или задайте сумму каждый месяц.
           </p>

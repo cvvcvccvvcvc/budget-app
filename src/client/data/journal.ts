@@ -20,6 +20,16 @@ export interface Draft {
   date: string;
 }
 
+export interface BudgetDraft {
+  id: string;
+  month: string;
+  original?: Budget;
+  name: string;
+  hue: number;
+  monthly: string;
+  recurring: string;
+}
+
 export interface Journal {
   version: 3;
   trusted: boolean;
@@ -346,15 +356,53 @@ export function writeCategory(category: Category, original?: Category) {
   });
 }
 
-export function writeBudget(budget: Budget | undefined, previous?: Budget) {
+const budgetDraftKey = (month: string) => "budget-editor:" + month;
+
+export function readBudgetDraft(month: string) {
+  return transaction<BudgetDraft | undefined>("readonly", (store, result) => {
+    const request = store.get(budgetDraftKey(month));
+    request.onsuccess = () => result(request.result as BudgetDraft | undefined);
+  });
+}
+
+export function saveBudgetDraft(draft: BudgetDraft) {
+  return change((journal, store) => {
+    requireTrust(journal);
+    store.put(draft, budgetDraftKey(draft.month));
+    return false;
+  });
+}
+
+function deleteBudgetDraft(store: IDBObjectStore, draft: BudgetDraft) {
+  const key = budgetDraftKey(draft.month);
+  const request = store.get(key);
+  request.onsuccess = () => {
+    if (request.result?.id === draft.id) store.delete(key);
+  };
+}
+
+export function clearBudgetDraft(draft: BudgetDraft) {
+  return change((journal, store) => {
+    requireTrust(journal);
+    deleteBudgetDraft(store, draft);
+    return false;
+  });
+}
+
+export function writeBudget(
+  budget: Budget | undefined,
+  previous: Budget | undefined,
+  draft: BudgetDraft,
+) {
   const id = (budget ?? previous)?.id;
   if (!id) throw new Error("Missing budget ID");
-  return change((journal) => {
+  return change((journal, store) => {
     requireTrust(journal);
     if (!sameBudget(previous, journal.working.budgets[id]))
       throw new EditConflict(journal.working.budgets[id]);
     if (budget) journal.working.budgets[id] = budget;
     else delete journal.working.budgets[id];
+    deleteBudgetDraft(store, draft);
     return true;
   });
 }
