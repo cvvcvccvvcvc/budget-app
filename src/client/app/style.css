@@ -1038,7 +1038,7 @@ dialog > * + * {
     font-size: 16px;
   }
   .layout {
-    display: grid;
+    grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr) auto;
     block-size: var(--mobile-viewport, 100dvh);
     min-block-size: 0;
