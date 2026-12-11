@@ -180,6 +180,9 @@ export function CategoryManager({
               pressingInsideAdd.current = false;
             });
           }}
+          onClickCapture={() => {
+            pressingInsideAdd.current = false;
+          }}
           onBlur={(event) => {
             if (pressingInsideAdd.current || event.currentTarget.contains(event.relatedTarget))
               return;
