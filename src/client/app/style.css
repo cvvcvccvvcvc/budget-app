@@ -294,15 +294,13 @@ input::placeholder {
 .field .error {
   font-weight: 520;
 }
-.category-field,
-.date-field {
+.category-field {
   border: 0;
   margin: 0;
   padding: 0;
   min-width: 0;
 }
-.category-field legend,
-.date-field legend {
+.category-field legend {
   font-weight: 620;
   padding: 0;
   margin-block-end: 0.45rem;
@@ -464,9 +462,12 @@ input::placeholder {
 }
 .expense-fields {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(105px, 132px);
+  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
   align-items: start;
   gap: 14px;
+}
+.expense-name {
+  grid-column: 1 / -1;
 }
 .expense-fields .field {
   font-size: 13px;
@@ -525,11 +526,14 @@ input::placeholder {
   align-items: center;
   flex-wrap: wrap;
   gap: 3px;
+}
+.amount-tools,
+.date-shortcuts {
   margin-block-start: 4px;
 }
 .amount-tools button {
   min-inline-size: 41px;
-  min-block-size: 36px;
+  min-block-size: 40px;
   padding: 0;
   background: var(--canvas);
   color: var(--accent-dark);
@@ -540,21 +544,10 @@ input::placeholder {
   font-size: 12px;
   overflow-wrap: anywhere;
 }
-.date-field {
-  grid-column: 1 / -1;
-  margin-block-start: 4px;
-}
-.expense-fields legend,
 .expense-entry legend {
   margin-block-end: 9px;
   font-size: 13px;
   font-weight: 650;
-}
-.date-line {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 10px;
 }
 .date-display {
   position: relative;
@@ -562,7 +555,7 @@ input::placeholder {
   justify-content: space-between;
   align-items: center;
   gap: 10px;
-  min-inline-size: 129px;
+  min-inline-size: 0;
   min-block-size: 43px;
   padding-inline: 10px;
   border: 1px solid #c6cfde;
@@ -597,12 +590,11 @@ input::placeholder {
 }
 .date-shortcuts {
   display: flex;
-  flex-wrap: wrap;
-  gap: 1px;
+  gap: 3px;
 }
 .date-shortcuts button {
   min-block-size: 40px;
-  padding: 0 6px;
+  padding: 0 2px;
   border: 0;
   background: transparent;
   color: var(--muted);
@@ -1031,6 +1023,7 @@ dialog > * + * {
   }
   body:has(.layout) {
     overflow: hidden;
+    overscroll-behavior: none;
   }
   input,
   select,
@@ -1043,6 +1036,7 @@ dialog > * + * {
     block-size: var(--mobile-viewport, 100dvh);
     min-block-size: 0;
     overflow: hidden;
+    touch-action: pan-y pinch-zoom;
   }
   .workspace {
     grid-row: 1;
@@ -1134,7 +1128,8 @@ dialog > * + * {
     flex: 1;
     min-block-size: 0;
     padding: 20px 17px 22px;
-    overflow: auto;
+    overflow: hidden auto;
+    overscroll-behavior-x: none;
     overscroll-behavior-y: contain;
   }
   .content h1,
@@ -1153,45 +1148,15 @@ dialog > * + * {
   }
   .expense-fields {
     grid-row: 1;
-    grid-template-columns: minmax(0, 0.84fr) minmax(0, 1.16fr);
-    gap: 0 11px;
+    grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr);
+    gap: 13px 10px;
   }
-  .expense-name {
-    grid-column: 1 / -1;
-    margin-block-end: 13px;
-  }
-  .expense-amount {
-    grid-column: 1;
-    grid-row: 2 / span 2;
-  }
-  .amount-tools button {
-    min-block-size: 40px;
-  }
-  .expense-fields .date-field,
-  .expense-fields .date-line {
-    display: contents;
-  }
-  .expense-fields .date-field legend {
-    grid-column: 2;
-    grid-row: 2;
-    margin-block-end: 6px;
-  }
-  .date-display {
-    grid-column: 2;
-    grid-row: 3;
-    min-inline-size: 0;
-    align-self: start;
-  }
-  .date-shortcuts {
-    grid-column: 1 / -1;
-    justify-content: flex-end;
-  }
+  .amount-tools button,
   .date-shortcuts button {
     min-block-size: 44px;
-    padding-inline: 8px;
   }
-  .date-field > .error {
-    grid-column: 1 / -1;
+  .date-shortcuts button {
+    font-size: clamp(10px, 3.2vw, 12px);
   }
   .expense-entry .category-field {
     grid-row: 2;

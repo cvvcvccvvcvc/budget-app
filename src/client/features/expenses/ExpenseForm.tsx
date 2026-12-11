@@ -224,11 +224,6 @@ export function ExpenseForm({
                   />
                   <span aria-hidden="true">₽</span>
                 </span>
-                {errors.amount && (
-                  <span className="error" id="amount-error">
-                    {errors.amount}
-                  </span>
-                )}
               </label>
               <div className="amount-tools">
                 <button
@@ -251,11 +246,16 @@ export function ExpenseForm({
                   <output>= {formatMoney(amount)}</output>
                 )}
               </div>
+              {errors.amount && (
+                <p className="error" id="amount-error">
+                  {errors.amount}
+                </p>
+              )}
             </div>
-            <fieldset className="date-field">
-              <legend>Дата покупки</legend>
-              <div className="date-line">
-                <label className="date-display">
+            <div className="expense-date">
+              <label className="field">
+                Дата покупки
+                <span className="date-display">
                   <span aria-hidden="true">
                     {validDate.success
                       ? dateDisplay.format(new Date(validDate.data + "T12:00:00Z"))
@@ -265,36 +265,35 @@ export function ExpenseForm({
                   <input
                     ref={dateRef}
                     type="date"
-                    aria-label="Дата покупки"
                     aria-invalid={!!errors.date}
                     aria-describedby={errors.date ? "date-error" : undefined}
                     max={today}
                     value={draft.date}
                     onChange={(event) => pickDate(event.target.value)}
                   />
-                </label>
-                <div className="date-shortcuts" aria-label="Быстрый выбор даты">
-                  {["Сегодня", "Вчера", "Позавчера"].map((label, daysAgo) => {
-                    const date = journalDate(daysAgo, now);
-                    return (
-                      <button
-                        type="button"
-                        key={label}
-                        aria-pressed={draft.date === date}
-                        onClick={() => pickDate(date)}
-                      >
-                        {label}
-                      </button>
-                    );
-                  })}
-                </div>
+                </span>
+              </label>
+              <div className="date-shortcuts" role="group" aria-label="Быстрый выбор даты">
+                {["Сегодня", "Вчера", "Позавчера"].map((label, daysAgo) => {
+                  const date = journalDate(daysAgo, now);
+                  return (
+                    <button
+                      type="button"
+                      key={label}
+                      aria-pressed={draft.date === date}
+                      onClick={() => pickDate(date)}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
               </div>
               {errors.date && (
                 <span className="error" id="date-error">
                   {errors.date}
                 </span>
               )}
-            </fieldset>
+            </div>
           </div>
           {!separate && (
             <CategoryPicker
