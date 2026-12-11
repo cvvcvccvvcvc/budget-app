@@ -162,6 +162,7 @@ export function App() {
   const [notice, setNotice] = useState("");
   const [storageError, setStorageError] = useState("");
   const [offlineError, setOfflineError] = useState(false);
+  const [updateReady, setUpdateReady] = useState(false);
   const [syncStatus, setSyncStatus] = useState<SyncStatus>("local");
   const [syncError, setSyncError] = useState("");
   const [account, setAccount] = useState(false);
@@ -242,9 +243,13 @@ export function App() {
     function offlineSetupFailed() {
       setOfflineError(true);
     }
+    function updateAvailable() {
+      setUpdateReady(true);
+    }
     window.addEventListener("online", resume);
     window.addEventListener("offline", offline);
     window.addEventListener("budget-offline-error", offlineSetupFailed);
+    window.addEventListener("budget-update-ready", updateAvailable);
     window.addEventListener("focus", resume);
     document.addEventListener("visibilitychange", resume);
     return () => {
@@ -253,6 +258,7 @@ export function App() {
       window.removeEventListener("online", resume);
       window.removeEventListener("offline", offline);
       window.removeEventListener("budget-offline-error", offlineSetupFailed);
+      window.removeEventListener("budget-update-ready", updateAvailable);
       window.removeEventListener("focus", resume);
       document.removeEventListener("visibilitychange", resume);
       slots.current?.record.release();
@@ -536,6 +542,14 @@ export function App() {
           </div>
         </header>
         <main className="content" ref={contentRef}>
+          {updateReady && !editing && (
+            <div className="card entry line">
+              <span role="status">Доступно обновление</span>
+              <button type="button" className="secondary" onClick={() => location.reload()}>
+                Обновить
+              </button>
+            </div>
+          )}
           {storageError && (
             <p className="error" role="alert">
               {storageError}

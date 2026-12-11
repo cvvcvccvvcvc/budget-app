@@ -30,16 +30,25 @@ scope.addEventListener("activate", (event) => {
   );
 });
 
+scope.addEventListener("message", (event) => {
+  if (event.data?.type === "budget-check-shell" && !assets.has(event.data.script)) {
+    event.source?.postMessage("budget-update-ready");
+  }
+});
+
+async function navigation(request) {
+  const online = await fetch(request, { cache: "no-cache" }).catch(() => undefined);
+  if (online?.ok) return online;
+  const cached = await caches.match("/index.html", { cacheName });
+  return cached ?? online ?? Response.error();
+}
+
 scope.addEventListener("fetch", (event) => {
   const request = event.request;
   const url = new URL(request.url);
   if (request.method !== "GET" || url.origin !== scope.location.origin) return;
-  if (request.mode === "navigate" && url.pathname === "/") {
-    event.respondWith(
-      caches
-        .open(cacheName)
-        .then(async (cache) => (await cache.match("/index.html")) ?? fetch(request)),
-    );
+  if (request.mode === "navigate" && ["/", "/index.html"].includes(url.pathname)) {
+    event.respondWith(navigation(request));
   } else if (assets.has(url.pathname)) {
     event.respondWith(
       caches
