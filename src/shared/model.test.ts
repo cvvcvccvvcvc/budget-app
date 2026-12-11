@@ -11,7 +11,7 @@ import {
   summarize,
 } from "./model.ts";
 import type { Expense } from "./model.ts";
-import { budgetAmount, dailySpending, ordinaryTotal } from "./budget.ts";
+import { budgetAmount, dailySpending } from "./budget.ts";
 import { mergeSnapshots } from "./merge.ts";
 
 function purchase(title: string, amountKopecks: number, spentOn = "2026-11-30"): Expense {
@@ -100,7 +100,7 @@ test("per-month limits, recurring amounts and large expenses stay independent", 
   assert.equal(budgetAmount(budget, "2026-12"), 60_000);
   assert.equal(budgetAmount(budget, "2027-02"), 90_000);
   assert.equal(budgetAmount(budget, "2027-03"), undefined);
-  assert.equal(ordinaryTotal(snapshot, "2026-12"), 60_000n);
+  assert.equal(summarize(snapshot, "2026-12").total, 60_000n);
   assert.equal(summarize(snapshot, "2026-12", true).total, 20_000_000n);
   const yesterday = purchase("Вчера", 11_000, "2026-12-09");
   const secondId = randomUUID();

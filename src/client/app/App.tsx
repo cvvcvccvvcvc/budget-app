@@ -3,7 +3,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { formatMoney, journalDate, moneyInput } from "../../shared/model.ts";
 import type { Budget, Category, Expense } from "../../shared/model.ts";
-import { Budgets } from "../features/budgets/Budgets.tsx";
 import { CategoryDot, categoryHue, CategoryManager } from "../features/categories/Categories.tsx";
 import {
   blankDraft,
@@ -149,7 +148,7 @@ function Brand() {
   );
 }
 
-type Page = "record" | "overview" | "budget" | "large" | "categories";
+type Page = "record" | "overview" | "large" | "categories";
 type OpenedDrafts = Awaited<ReturnType<typeof openDrafts>>;
 type Drafts = { record: Draft; large: Draft };
 
@@ -567,15 +566,6 @@ export function App() {
           )}
           {page === "categories" ? (
             <CategoryManager categories={journal.working.categories} onChange={categoryChange} />
-          ) : page === "budget" ? (
-            <Budgets
-              key={month}
-              snapshot={journal.working}
-              month={month}
-              onMonth={setMonth}
-              onWrite={budgetChange}
-              onBack={() => navigate("overview")}
-            />
           ) : page === "record" || (page === "overview" && editing) ? (
             expenseForm()
           ) : (
@@ -586,7 +576,7 @@ export function App() {
               onEdit={edit}
               large={page === "large"}
               onRecord={record}
-              onBudget={() => navigate("budget")}
+              onWriteBudget={budgetChange}
               entry={page === "large" ? expenseForm(true) : undefined}
             />
           )}

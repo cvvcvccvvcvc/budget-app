@@ -5,6 +5,7 @@ import { formatMoney, summarize } from "../../../shared/model.ts";
 import type { Expense, Snapshot } from "../../../shared/model.ts";
 import { MonthPicker } from "../../app/MonthPicker.tsx";
 import { MonthSummary } from "../budgets/Budgets.tsx";
+import type { BudgetWrite } from "../budgets/Budgets.tsx";
 import { categoryHue, hueColor } from "../categories/Categories.tsx";
 
 const days = new Intl.DateTimeFormat("ru-RU", {
@@ -147,7 +148,7 @@ export function Overview({
   onMonth,
   onEdit,
   onRecord,
-  onBudget,
+  onWriteBudget,
   large = false,
   entry,
 }: {
@@ -156,7 +157,7 @@ export function Overview({
   onMonth: (month: string) => void;
   onEdit: (expense: Expense) => void;
   onRecord: () => void;
-  onBudget: () => void;
+  onWriteBudget: BudgetWrite;
   large?: boolean;
   entry?: ReactNode;
 }) {
@@ -177,7 +178,7 @@ export function Overview({
           <div className="overview-period">
             <MonthPicker month={month} onMonth={onMonth} />
           </div>
-          <MonthSummary snapshot={snapshot} month={month} spent={total} onBudget={onBudget} />
+          <MonthSummary snapshot={snapshot} month={month} spent={total} onWrite={onWriteBudget} />
         </>
       )}
       {!purchases.size ? (

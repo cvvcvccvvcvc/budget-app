@@ -3,9 +3,7 @@ const months = new Intl.DateTimeFormat("ru-RU", {
   year: "numeric",
   timeZone: "UTC",
 });
-const monthName = new Intl.DateTimeFormat("ru-RU", { month: "long", timeZone: "UTC" });
 const dateOf = (month: string) => new Date(month + "-01T12:00:00Z");
-export const monthLabel = (month: string) => monthName.format(dateOf(month));
 
 export function MonthPicker({
   month,

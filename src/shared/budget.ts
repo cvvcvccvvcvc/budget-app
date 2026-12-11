@@ -12,20 +12,6 @@ export function budgetAmount(budget: Budget, month: string) {
   return budget.months[month] ?? recurringAmount(budget, month);
 }
 
-function totalsByMonth(snapshot: Snapshot) {
-  const totals = new Map<string, bigint>();
-  for (const expense of Object.values(snapshot.expenses)) {
-    if (expense.large) continue;
-    const month = expense.spentOn.slice(0, 7);
-    totals.set(month, (totals.get(month) ?? 0n) + BigInt(expense.amountKopecks));
-  }
-  return totals;
-}
-
-export function ordinaryTotal(snapshot: Snapshot, month: string) {
-  return totalsByMonth(snapshot).get(month) ?? 0n;
-}
-
 export function monthBudgets(snapshot: Snapshot, month: string) {
   return Object.values(snapshot.budgets)
     .flatMap((budget) => {
