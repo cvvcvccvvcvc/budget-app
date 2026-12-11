@@ -8,7 +8,7 @@
 
 ## Выпуск
 
-Пуш в `main` запускает [GitHub Actions](../.github/workflows/verify.yml). После `npm run verify` GitHub передаёт серверу SHA. Запуск из интерфейса Actions доступен для текущего `main`.
+Пуш в `dev` запускает проверку в [GitHub Actions](../.github/workflows/verify.yml). Для согласования откройте локальное превью `dev` с отдельной тестовой базой. После согласования владельца слейте `dev` в `main`. Пуш в `main` запускает проверку и передаёт серверу SHA. Запуск выпуска из интерфейса Actions доступен для текущего `main`.
 
 На VPS `/usr/local/sbin/life-budget-release` — установленная копия [скрипта выпуска](../deploy/release.sh). Ключ Actions ограничен командой `deploy <SHA>`. У checkout `/root/life-budget` свой ключ для чтения GitHub. Закрытые ключи, проверенные host keys и данные пользователей хранятся вне Git, а значения `DEPLOY_SSH_KEY` и `DEPLOY_KNOWN_HOSTS` передаются Actions через Secrets. Файл окружения приложения остаётся в `/etc/life-budget.env` с правами `0600`. Для новой установки используйте [шаблон](../deploy/.env.example).
 
