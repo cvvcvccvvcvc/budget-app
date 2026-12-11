@@ -1,6 +1,5 @@
-import { Check, Pencil, Plus } from "lucide-react";
+import { Check, Pencil } from "lucide-react";
 import { useRef, useState } from "react";
-import type { FormEvent } from "react";
 import { categoryNameSchema } from "../../../shared/model.ts";
 import type { Category } from "../../../shared/model.ts";
 
@@ -125,6 +124,7 @@ export function CategoryManager({
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const locked = useRef(false);
+  const pressingInsideAdd = useRef(false);
   const sorted = sortCategories(categories);
   const active = sorted.filter((category) => !category.archived);
   const archived = sorted.filter((category) => category.archived);
@@ -152,8 +152,8 @@ export function CategoryManager({
     }
   }
 
-  async function add(event: FormEvent) {
-    event.preventDefault();
+  async function add() {
+    if (!name.trim()) return;
     if (!(await commit({ id: crypto.randomUUID(), name, archived: false, hue: newHue }))) return;
     setName("");
     setHue(undefined);
@@ -168,7 +168,24 @@ export function CategoryManager({
     <section className="category-manager" aria-labelledby="categories-title">
       <h1 id="categories-title">Категории</h1>
       <div className="card entry">
-        <form className="category-add" onSubmit={(event) => void add(event)}>
+        <form
+          className="category-add"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void add();
+          }}
+          onPointerDownCapture={() => {
+            pressingInsideAdd.current = true;
+            requestAnimationFrame(() => {
+              pressingInsideAdd.current = false;
+            });
+          }}
+          onBlur={(event) => {
+            if (pressingInsideAdd.current || event.currentTarget.contains(event.relatedTarget))
+              return;
+            void add();
+          }}
+        >
           <div className="category-row">
             <button
               type="button"
@@ -184,16 +201,10 @@ export function CategoryManager({
               placeholder="Новая категория"
               maxLength={80}
               value={name}
+              enterKeyHint="done"
+              readOnly={busy}
               onChange={(event) => setName(event.target.value)}
             />
-            <button
-              type="submit"
-              className="swatch-button category-confirm"
-              aria-label="Добавить категорию"
-              disabled={busy}
-            >
-              <Plus size={19} aria-hidden="true" />
-            </button>
           </div>
           {showPalette && <Palette hue={newHue} onHue={setHue} />}
         </form>
