@@ -4,7 +4,7 @@ import type { CSSProperties } from "react";
 import { formatMoney, summarize } from "../../../shared/model.ts";
 import type { Expense, Snapshot } from "../../../shared/model.ts";
 import { MonthPicker } from "../../app/MonthPicker.tsx";
-import { DailySpending, MonthSummary } from "../budgets/Budgets.tsx";
+import { MonthSummary } from "../budgets/Budgets.tsx";
 import { categoryHue, hueColor } from "../categories/Categories.tsx";
 
 const days = new Intl.DateTimeFormat("ru-RU", {
@@ -173,16 +173,12 @@ export function Overview({
           <strong className="total-amount">{formatMoney(total)}</strong>
         </div>
       ) : (
-        <div className="overview-summary">
-          <DailySpending snapshot={snapshot} />
-          <MonthSummary
-            snapshot={snapshot}
-            month={month}
-            spent={total}
-            onMonth={onMonth}
-            onBudget={onBudget}
-          />
-        </div>
+        <>
+          <div className="overview-period">
+            <MonthPicker month={month} onMonth={onMonth} />
+          </div>
+          <MonthSummary snapshot={snapshot} month={month} spent={total} onBudget={onBudget} />
+        </>
       )}
       {!purchases.size ? (
         <div className="card empty-month">

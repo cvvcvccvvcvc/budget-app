@@ -324,7 +324,7 @@ export function ExpenseForm({
             )}
           </div>
         </form>
-        {!separate && <DailySpending snapshot={snapshot} />}
+        {!original && !separate && <DailySpending snapshot={snapshot} />}
       </div>
       {original && (
         <button

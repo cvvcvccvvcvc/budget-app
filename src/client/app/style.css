@@ -821,27 +821,26 @@ progress::-moz-progress-bar {
   box-shadow: 0 3px 20px #202a4918;
 }
 
-.daily-spending,
-.month-summary {
+.spending-summary {
   min-inline-size: 0;
   padding: 14px;
-}
-.daily-spending {
   display: grid;
   gap: 9px;
 }
-.daily-total {
+.spending-total {
   font-size: 13px;
+  overflow-wrap: anywhere;
 }
-.daily-total b {
+.spending-total b {
   font-size: 16px;
   font-variant-numeric: tabular-nums;
+  text-align: end;
 }
-.daily-spending progress {
+.spending-summary progress {
   height: 6px;
   margin-block-start: 0;
 }
-.daily-values {
+.spending-values {
   align-items: baseline;
   gap: 5px;
   margin-block-start: 3px;
@@ -850,71 +849,32 @@ progress::-moz-progress-bar {
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
-.daily-values b {
+.spending-values b {
   color: var(--ink);
 }
-.daily-values .budget-exceeded b {
+.spending-values .budget-exceeded b {
   color: inherit;
 }
-.daily-values > :last-child {
+.spending-values > :last-child {
   text-align: end;
 }
-.daily-spending ul,
-.month-summary ul,
+.spending-summary ul,
 .category-report ul {
   list-style: none;
   padding: 0;
   display: grid;
   gap: 6px;
 }
-.overview-summary {
-  display: grid;
-  align-items: start;
-  gap: 12px;
+.overview-period {
+  margin-block-end: 12px;
 }
-.month-summary-head {
-  gap: 8px;
-}
-.month-summary .month-picker {
+.overview-period .month-picker {
   margin: 0;
-  min-inline-size: 0;
-  gap: 6px;
-  font-size: 13px;
+  inline-size: fit-content;
+  gap: 9px;
 }
-.month-summary .icon-btn {
-  min-width: 2.45rem;
-  min-height: 2.45rem;
-}
-.month-summary-values {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
-  margin-block-start: 11px;
-  padding-block-start: 10px;
-  border-block-start: 1px solid var(--border);
-  font-size: 13px;
-  overflow-wrap: anywhere;
-}
-.month-summary-values > div + div {
-  padding-inline-start: 12px;
-  border-inline-start: 1px solid var(--border);
-}
-.month-spent {
-  display: block;
-  margin-block-start: 2px;
-  font-size: 20px;
-}
-.month-summary ul,
-.month-no-budget {
-  margin-block-start: 4px;
-}
-.month-summary li {
-  display: flex;
-  align-items: baseline;
-  gap: 6px;
-}
-.month-summary li .category-dot {
-  flex: none;
+.spending-summary > .budget-link {
+  justify-self: end;
 }
 .category-report {
   padding: 10px 12px;
@@ -994,15 +954,10 @@ progress::-moz-progress-bar {
     font-size: 12px;
   }
 }
-@media (min-width: 960px) {
-  .overview-summary {
-    grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr);
-  }
-}
 .inline-expense {
   margin-block-end: 14px;
 }
-.inline-expense .expense-layout {
+.expense-layout:not(:has(> .daily-spending)) {
   grid-template-columns: minmax(0, 1fr);
 }
 .budget-limit p {

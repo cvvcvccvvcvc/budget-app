@@ -36,28 +36,81 @@ function Remaining({ value }: { value: bigint }) {
 export function DailySpending({ snapshot }: { snapshot: Snapshot }) {
   const { spent, guides } = dailySpending(snapshot, journalDate());
   return (
-    <section className="card daily-spending" aria-label="Расходы сегодня">
-      <div className="line daily-total">
-        <span>Сегодня потрачено</span>
+    <SpendingSummary
+      period="day"
+      spent={spent}
+      limits={guides.map(({ budget, guide }) => ({ budget, amount: guide }))}
+    />
+  );
+}
+
+export function MonthSummary({
+  snapshot,
+  month,
+  spent,
+  onBudget,
+}: {
+  snapshot: Snapshot;
+  month: string;
+  spent: bigint;
+  onBudget: () => void;
+}) {
+  return (
+    <SpendingSummary
+      period="month"
+      spent={spent}
+      limits={monthBudgets(snapshot, month)}
+      onBudget={onBudget}
+    />
+  );
+}
+
+function SpendingSummary({
+  period,
+  spent,
+  limits,
+  onBudget,
+}: {
+  period: "day" | "month";
+  spent: bigint;
+  limits: ReturnType<typeof monthBudgets>;
+  onBudget?: () => void;
+}) {
+  const daily = period === "day";
+  return (
+    <section
+      className={daily ? "card spending-summary daily-spending" : "card spending-summary"}
+      aria-label={daily ? "Расходы сегодня" : "Итоги месяца"}
+    >
+      <div className="line spending-total">
+        <span>{daily ? "Сегодня потрачено" : "За месяц потрачено"}</span>
         <b>{formatMoney(spent)}</b>
       </div>
-      {!!guides.length && (
+      {!!limits.length && (
         <ul>
-          {guides.map(({ budget, guide }, index) => (
-            <li key={budget.id}>
-              <BudgetProgress
-                spent={spent}
-                limit={guide}
-                hue={budget.hue}
-                label={`Ориентир на день: ${budget.name === unnamedBudget ? `лимит ${index + 1}` : budget.name}`}
-              />
-              <div className="line daily-values">
-                <Remaining value={guide - spent} />
-                <span>из {formatMoney(guide)}</span>
-              </div>
-            </li>
-          ))}
+          {limits.map(({ budget, amount }, index) => {
+            const name = budget.name === unnamedBudget ? `лимит ${index + 1}` : budget.name;
+            return (
+              <li key={budget.id}>
+                <BudgetProgress
+                  spent={spent}
+                  limit={amount}
+                  hue={budget.hue}
+                  label={`${daily ? "Ориентир на день" : "Бюджет на месяц"}: ${name}`}
+                />
+                <div className="line spending-values">
+                  <Remaining value={amount - spent} />
+                  <span>из {formatMoney(amount)}</span>
+                </div>
+              </li>
+            );
+          })}
         </ul>
+      )}
+      {onBudget && (
+        <button type="button" className="plain budget-link" onClick={onBudget}>
+          {limits.length ? "Настроить бюджет" : "Задать бюджет"}
+        </button>
       )}
     </section>
   );
@@ -82,60 +135,6 @@ function BudgetProgress({
       aria-valuetext={`${formatMoney(spent)} из ${formatMoney(limit)}`}
       style={{ "--category-progress": hueColor(hue) } as CSSProperties}
     />
-  );
-}
-
-export function MonthSummary({
-  snapshot,
-  month,
-  spent,
-  onMonth,
-  onBudget,
-}: {
-  snapshot: Snapshot;
-  month: string;
-  spent: bigint;
-  onMonth: (month: string) => void;
-  onBudget: () => void;
-}) {
-  const limits = monthBudgets(snapshot, month);
-  return (
-    <section className="card month-summary" aria-label="Итоги месяца">
-      <div className="line month-summary-head">
-        <MonthPicker month={month} onMonth={onMonth} />
-        <button type="button" className="plain budget-link" onClick={onBudget}>
-          {limits.length ? "Настроить" : "Задать бюджет"}
-        </button>
-      </div>
-      <div className="month-summary-values">
-        <div>
-          <span className="muted">Потрачено</span>
-          <strong className="month-spent">{formatMoney(spent)}</strong>
-        </div>
-        <div>
-          <span className="muted">Остаток бюджета</span>
-          {limits.length ? (
-            <ul>
-              {limits.map(({ budget, amount }, index) => {
-                const balance = amount - spent;
-                return (
-                  <li key={budget.id}>
-                    <span className="visually-hidden">
-                      {budget.name === unnamedBudget ? `Лимит ${index + 1}` : budget.name}
-                      {": "}
-                    </span>
-                    <CategoryDot hue={budget.hue} />
-                    {balance < 0n ? <Remaining value={balance} /> : <b>{formatMoney(balance)}</b>}
-                  </li>
-                );
-              })}
-            </ul>
-          ) : (
-            <p className="month-no-budget">Не задан</p>
-          )}
-        </div>
-      </div>
-    </section>
   );
 }
 
